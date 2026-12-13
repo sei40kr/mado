@@ -1,0 +1,309 @@
+//! Background plumbing: git mutations and reads on worker threads, refresh
+//! generations, and process-log bookkeeping.
+
+use std::thread;
+
+use crate::git::app::BufferKind;
+use crate::git::app::build;
+use crate::git::op::{LogQuery, Rev};
+use crate::git::types::{LogEntry, RefEntry, RevisionView, StatusSnapshot};
+use crate::git::{Git, GitError, Outcome};
+
+use super::{App, Buffer, Event};
+
+/// Entries kept in the process log. Each keeps its command's full output,
+/// so an unbounded log would grow for the whole session.
+const PROCESS_LOG_MAX: usize = 200;
+/// Message shown while an explicit refresh runs; the completion handlers
+/// clear only this literal, so a mutation's "... done" survives.
+const REFRESHING: &str = "refreshing";
+
+impl App {
+    /// Run a git mutation on a worker thread; completion triggers a refresh.
+    pub(super) fn run_bg(
+        &mut self,
+        desc: impl Into<String>,
+        op: impl FnOnce(&dyn Git) -> Result<Outcome, GitError> + Send + 'static,
+    ) {
+        let desc = desc.into();
+        self.busy = Some(desc.clone());
+        let git = self.git.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let outcome = op(&*git).unwrap_or_else(failed);
+            git.refresh_index();
+            let _ = tx.send(Event::GitDone { desc, outcome }.into());
+        });
+    }
+
+    /// Refresh whatever the active buffer shows: re-run a log or refs
+    /// buffer's read, otherwise re-read the status snapshot. This is the
+    /// explicit (`g r`) refresh, so it announces itself.
+    pub(super) fn refresh_current(&mut self) {
+        self.message = Some(REFRESHING.into());
+        self.reload_current();
+    }
+
+    fn reload_current(&mut self) {
+        if let Some(buf) = self.buffers.last() {
+            match buf.kind {
+                BufferKind::Log => {
+                    if let Some(query) = buf.log_query.clone() {
+                        let title = buf.title.clone();
+                        self.load_log(title, query, true);
+                        return;
+                    }
+                }
+                BufferKind::Refs => return self.show_refs(true),
+                _ => {}
+            }
+        }
+        self.refresh();
+    }
+
+    /// Read a log on a worker thread and open (or, with `replace`, refresh)
+    /// a log buffer.
+    pub(super) fn load_log(&mut self, title: String, query: LogQuery, replace: bool) {
+        self.busy = Some(title.clone());
+        let git = self.git.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let entries = git.log(&query).unwrap_or_default();
+            let event = Event::LogReady {
+                title,
+                query,
+                entries,
+                replace,
+            };
+            let _ = tx.send(event.into());
+        });
+    }
+
+    /// Open a revision buffer showing what `read` returns.
+    pub(super) fn load_revision(
+        &mut self,
+        title: String,
+        rev: Option<Rev>,
+        read: impl FnOnce(&dyn Git) -> Result<RevisionView, GitError> + Send + 'static,
+    ) {
+        self.busy = Some(format!("loading {title}"));
+        let git = self.git.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let view = read(&*git).unwrap_or_else(|e| RevisionView {
+                header: e.to_string(),
+                files: Vec::new(),
+            });
+            let event = Event::RevisionReady {
+                title,
+                rev,
+                view,
+                replace: false,
+            };
+            let _ = tx.send(event.into());
+        });
+    }
+
+    /// Read every branch, remote and tag on a worker thread and open (or
+    /// refresh) the references buffer.
+    pub(super) fn show_refs(&mut self, replace: bool) {
+        self.busy = Some("references".into());
+        let git = self.git.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let entries = git.refs().unwrap_or_default();
+            let _ = tx.send(Event::RefsReady { entries, replace }.into());
+        });
+    }
+
+    /// Re-read the status snapshot (single-flight; see `refresh_dirty`).
+    pub fn refresh(&mut self) {
+        if self.refresh_inflight {
+            self.refresh_dirty = true;
+            return;
+        }
+        self.refresh_inflight = true;
+        self.refresh_gen += 1;
+        let generation = self.refresh_gen;
+        let git = self.git.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = git.snapshot().map_err(|e| e.to_string());
+            let _ = tx.send(Event::SnapshotReady { generation, result }.into());
+        });
+    }
+
+    fn clear_refreshing(&mut self) {
+        if self.message.as_deref() == Some(REFRESHING) {
+            self.message = None;
+        }
+    }
+
+    pub(super) fn on_git_done(&mut self, desc: String, outcome: Outcome) {
+        self.busy = None;
+        self.message = Some(if outcome.ok() {
+            format!("{desc} done")
+        } else {
+            let first = outcome
+                .output
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .to_string();
+            format!("{desc} failed: {first}")
+        });
+        self.push_process_entry(outcome);
+        self.after_mutation();
+    }
+
+    pub fn on_editor_done(&mut self, desc: String, outcome: Result<Outcome, GitError>) {
+        let outcome = outcome.unwrap_or_else(failed);
+        self.message = Some(if outcome.ok() {
+            format!("{desc} done")
+        } else {
+            format!("{desc} exited with {}", outcome.status)
+        });
+        self.push_process_entry(outcome);
+        self.after_mutation();
+    }
+
+    fn after_mutation(&mut self) {
+        self.refresh_process_log_pane();
+        if self.buffer_kind() != BufferKind::Status {
+            self.reload_current();
+        }
+        self.refresh();
+    }
+
+    pub(super) fn on_log_ready(
+        &mut self,
+        title: String,
+        query: LogQuery,
+        entries: Vec<LogEntry>,
+        replace: bool,
+    ) {
+        self.busy = None;
+        self.clear_refreshing();
+        let root = build::build_log(&self.theme, &title, &entries);
+        if replace && self.buffer_kind() == BufferKind::Log {
+            if let Some(buf) = self.buffers.last_mut() {
+                buf.title = title;
+                buf.log_query = Some(query);
+                buf.pane.replace_tree(root);
+            }
+        } else {
+            let mut buf = Buffer::new(BufferKind::Log, title, root);
+            buf.log_query = Some(query);
+            self.buffers.push(buf);
+        }
+    }
+
+    pub(super) fn on_revision_ready(
+        &mut self,
+        title: String,
+        rev: Option<Rev>,
+        view: RevisionView,
+        replace: bool,
+    ) {
+        self.busy = None;
+        let root = build::build_revision(&self.theme, &view.header, &view.files);
+        if replace && self.buffer_kind() == BufferKind::Revision {
+            if let Some(buf) = self.buffers.last_mut() {
+                buf.committed = view.files;
+                buf.pane.replace_tree(root);
+            }
+        } else {
+            let mut buf = Buffer::new(BufferKind::Revision, title, root);
+            buf.rev = rev;
+            buf.committed = view.files;
+            self.buffers.push(buf);
+        }
+    }
+
+    pub(super) fn on_refs_ready(&mut self, entries: Vec<RefEntry>, replace: bool) {
+        self.busy = None;
+        self.clear_refreshing();
+        let root = build::build_refs(&self.theme, &entries);
+        if replace && self.buffer_kind() == BufferKind::Refs {
+            if let Some(buf) = self.buffers.last_mut() {
+                buf.pane.replace_tree(root);
+            }
+        } else if self.buffer_kind() != BufferKind::Refs {
+            self.buffers
+                .push(Buffer::new(BufferKind::Refs, "References".into(), root));
+        }
+    }
+
+    pub(super) fn on_snapshot(&mut self, generation: u64, result: Result<StatusSnapshot, String>) {
+        self.refresh_inflight = false;
+        self.clear_refreshing();
+        if generation == self.refresh_gen {
+            match result {
+                Ok(snapshot) => {
+                    let root = build::build_status(&self.theme, &snapshot);
+                    if let Some(buf) = self
+                        .buffers
+                        .iter_mut()
+                        .find(|b| b.kind == BufferKind::Status)
+                    {
+                        buf.pane.replace_tree(root);
+                        buf.unstaged = snapshot.unstaged.clone();
+                        buf.staged = snapshot.staged.clone();
+                    }
+                    self.snapshot = Some(snapshot);
+                }
+                Err(e) => self.message = Some(format!("refresh failed: {e}")),
+            }
+        }
+        // A refresh was requested while this one ran; run the follow-up now.
+        if self.refresh_dirty {
+            self.refresh_dirty = false;
+            self.refresh();
+        }
+    }
+
+    pub(super) fn open_process_log(&mut self) {
+        if self.buffer_kind() == BufferKind::ProcessLog {
+            return;
+        }
+        let root =
+            build::build_process_log(&self.theme, &self.process_log, self.process_log_dropped);
+        self.buffers.push(Buffer::new(
+            BufferKind::ProcessLog,
+            "git process log".into(),
+            root,
+        ));
+    }
+
+    fn refresh_process_log_pane(&mut self) {
+        if let Some(buf) = self
+            .buffers
+            .iter_mut()
+            .find(|b| b.kind == BufferKind::ProcessLog)
+        {
+            buf.pane.replace_tree(build::build_process_log(
+                &self.theme,
+                &self.process_log,
+                self.process_log_dropped,
+            ));
+        }
+    }
+
+    fn push_process_entry(&mut self, entry: Outcome) {
+        self.process_log.push(entry);
+        if self.process_log.len() > PROCESS_LOG_MAX {
+            let excess = self.process_log.len() - PROCESS_LOG_MAX;
+            self.process_log.drain(..excess);
+            self.process_log_dropped += excess;
+        }
+    }
+}
+
+/// What the process log records when git could not be run at all.
+fn failed(e: GitError) -> Outcome {
+    Outcome {
+        cmd: "git".into(),
+        status: -1,
+        output: e.to_string(),
+    }
+}

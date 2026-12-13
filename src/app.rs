@@ -6,7 +6,7 @@
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 
-use crate::jj;
+use crate::{git, jj};
 
 /// Everything the main loop drains: terminal input, the repository
 /// watcher, and each backend's worker completions.
@@ -18,11 +18,13 @@ pub enum AppEvent {
     /// The fs watcher saw the repository change.
     RepoChanged,
     Jj(jj::app::Event),
+    Git(git::app::Event),
 }
 
 /// The version control system the session drives the repository through.
 pub enum Backend {
     Jj(jj::app::App),
+    Git(git::app::App),
 }
 
 pub struct Session {
@@ -36,36 +38,49 @@ impl Session {
             AppEvent::Resize => {}
             AppEvent::RepoChanged => self.refresh(),
             AppEvent::Jj(event) => self.on_jj(event),
+            AppEvent::Git(event) => self.on_git(event),
         }
     }
 
     fn on_key(&mut self, key: KeyEvent) {
         match &mut self.backend {
             Backend::Jj(app) => app.on_key(key),
+            Backend::Git(app) => app.on_key(key),
         }
     }
 
     fn refresh(&mut self) {
         match &mut self.backend {
             Backend::Jj(app) => app.refresh(),
+            Backend::Git(app) => app.refresh(),
         }
     }
 
+    /// A worker of a backend no longer driving the session reports late;
+    /// its result is dropped.
     fn on_jj(&mut self, event: jj::app::Event) {
-        match &mut self.backend {
-            Backend::Jj(app) => app.update(event),
+        if let Backend::Jj(app) = &mut self.backend {
+            app.update(event);
+        }
+    }
+
+    fn on_git(&mut self, event: git::app::Event) {
+        if let Backend::Git(app) = &mut self.backend {
+            app.update(event);
         }
     }
 
     pub fn draw(&mut self, f: &mut Frame) {
         match &mut self.backend {
             Backend::Jj(app) => app.draw(f),
+            Backend::Git(app) => app.draw(f),
         }
     }
 
     pub fn should_quit(&self) -> bool {
         match &self.backend {
             Backend::Jj(app) => app.should_quit,
+            Backend::Git(app) => app.should_quit,
         }
     }
 
@@ -74,12 +89,14 @@ impl Session {
     pub fn take_clipboard_request(&mut self) -> Option<String> {
         match &mut self.backend {
             Backend::Jj(app) => app.take_clipboard_request(),
+            Backend::Git(app) => app.take_clipboard_request(),
         }
     }
 
     pub fn set_message(&mut self, message: String) {
         match &mut self.backend {
             Backend::Jj(app) => app.message = Some(message),
+            Backend::Git(app) => app.message = Some(message),
         }
     }
 
@@ -87,6 +104,7 @@ impl Session {
     pub fn wants_terminal(&self) -> bool {
         match &self.backend {
             Backend::Jj(app) => app.wants_terminal(),
+            Backend::Git(app) => app.wants_terminal(),
         }
     }
 
@@ -95,6 +113,7 @@ impl Session {
     pub fn run_editor(&mut self) {
         match &mut self.backend {
             Backend::Jj(app) => app.run_editor(),
+            Backend::Git(app) => app.run_editor(),
         }
     }
 }

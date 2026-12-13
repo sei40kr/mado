@@ -1,0 +1,90 @@
+//! Transient plumbing: opening menus, the candidates of their pickers, and
+//! routing each action to the module that owns its menu family.
+
+mod commit;
+
+use crate::git::op::List;
+use crate::ui::transient::TransientState;
+
+use super::command::Menu;
+use super::menu::{self, TransientAction};
+use super::section::SectionValue;
+use super::{App, Input};
+
+impl App {
+    pub(super) fn open_transient(&mut self, menu: Menu) {
+        let opened: Box<dyn crate::ui::transient::OpenMenu<TransientAction>> = match menu {
+            Menu::Commit => Box::new(TransientState::new(&menu::COMMIT)),
+            other => {
+                self.message = Some(format!("the {other:?} menu is not ported yet"));
+                return;
+            }
+        };
+        self.transient = Some(opened);
+        self.menu = Some(menu);
+    }
+
+    pub(super) fn close_transient(&mut self) {
+        self.transient = None;
+        self.menu = None;
+    }
+
+    /// Candidates for the picker of the open menu's argument `key`. A
+    /// free-text argument gets none; the picker still takes typed text.
+    #[expect(
+        clippy::match_single_binding,
+        reason = "each ported menu adds its arguments' candidates"
+    )]
+    pub(super) fn arg_candidates(&self, key: &str) -> Vec<String> {
+        match (self.menu, key) {
+            _ => Vec::new(),
+        }
+    }
+
+    /// Route a transient action to the module that owns its menu.
+    pub(super) fn invoke_transient(&mut self, action: TransientAction) {
+        match action {
+            TransientAction::Commit(action, options) => self.commit_action(action, options),
+        }
+    }
+
+    // ---- pickers shared by the menu families --------------------------------
+
+    /// Prompt over `candidates`; typed text is accepted too.
+    pub(super) fn pick(
+        &mut self,
+        prompt: impl Into<String>,
+        candidates: Vec<String>,
+        on_submit: impl FnOnce(&mut App, String) + 'static,
+    ) {
+        self.input = Some(Input::picker(prompt, candidates, on_submit));
+    }
+
+    /// Prompt over a closed set: only a listed candidate submits, and an
+    /// empty set says `empty` instead of opening.
+    #[expect(dead_code, reason = "the stash and remote menus use it once ported")]
+    pub(super) fn pick_strict(
+        &mut self,
+        prompt: impl Into<String>,
+        candidates: Vec<String>,
+        empty: &str,
+        on_submit: impl FnOnce(&mut App, String) + 'static,
+    ) {
+        if candidates.is_empty() {
+            self.message = Some(empty.into());
+            return;
+        }
+        self.input = Some(Input::strict_picker(prompt, candidates, on_submit));
+    }
+
+    /// Branches, with the commit at point first: pickers default to what
+    /// is under the cursor, like Magit's at-point defaults.
+    pub(super) fn revs_at_point(&self) -> Vec<String> {
+        let mut out = self.git.list(List::Branches);
+        if let SectionValue::Commit { hash } = self.value_at_point() {
+            out.retain(|b| *b != hash);
+            out.insert(0, hash);
+        }
+        out
+    }
+}

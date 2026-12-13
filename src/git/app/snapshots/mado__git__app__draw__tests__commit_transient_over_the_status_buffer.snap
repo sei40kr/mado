@@ -1,0 +1,26 @@
+---
+source: src/git/app/draw.rs
+expression: render(&mut app)
+---
+"Head:     main abc1234 second                                           "
+"Merge:    origin/main (ahead 1, behind 0)                               "
+"                                                                        "
+"Untracked files (1)                                                     "
+"notes.txt                                                               "
+"                                                                        "
+"┌ Commit ──────────────────────────────────────────────────────────────┐"
+"│Arguments                                                             │"
+"│ -a  --all                     Stage all modified and deleted files   │"
+"│ -e  --allow-empty             Allow empty commit                     │"
+"│ -n  --no-verify               Disable hooks                          │"
+"│ -s  --signoff                 Add Signed-off-by line                 │"
+"│Actions                                                               │"
+"│ c   Commit                                                           │"
+"│ a   Amend                                                            │"
+"│ e   Extend (amend, keep message)                                     │"
+"│ f   Fixup                                                            │"
+"│ F   Instant fixup                                                    │"
+"│ s   Squash                                                           │"
+"│ S   Instant squash                                                   │"
+"└──────────────────────────────────────────────────────────────────────┘"
+" mado:                                                                  "

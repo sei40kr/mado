@@ -5,6 +5,7 @@
 //! `app` is the git backend's buffers, commands and ops on top of the UI
 //! kernel.
 
+pub mod app;
 pub mod cli;
 pub mod op;
 pub mod parse;

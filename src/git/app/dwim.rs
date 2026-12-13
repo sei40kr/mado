@@ -1,0 +1,291 @@
+//! Do-what-I-mean commands: stage, unstage, discard, visit and copy act on
+//! whatever section is at point.
+
+use crate::git::op::{ApplyTo, Op, Pathspec, Rev};
+use crate::git::patch::{self, LineOp};
+use crate::git::types::DiffArea;
+
+use super::section::{Group, SectionValue};
+use super::{App, BufferKind, Confirm, PendingAction};
+
+impl App {
+    /// Run `op` in the background under `desc`.
+    pub(super) fn run_op(&mut self, desc: impl Into<String>, op: Op) {
+        self.run_bg(desc, move |git| git.run(&op));
+    }
+
+    /// Ask before running `op`.
+    pub(super) fn confirm_op(&mut self, prompt: String, desc: impl Into<String>, op: Op) {
+        self.confirm = Some(Confirm {
+            prompt,
+            action: PendingAction::Git {
+                desc: desc.into(),
+                run: Box::new(move |git| git.run(&op)),
+            },
+        });
+    }
+
+    pub(super) fn stage_at_point(&mut self) {
+        match self.value_at_point() {
+            SectionValue::File {
+                area: DiffArea::Untracked | DiffArea::Unstaged,
+                path,
+            } => self.run_op(format!("stage {path}"), Op::Stage(vec![path])),
+            SectionValue::Hunk {
+                area: DiffArea::Unstaged,
+                path,
+                hunk_idx,
+            } => {
+                if let Some(patch) =
+                    self.patch_at_point(DiffArea::Unstaged, &path, hunk_idx, LineOp::Stage)
+                {
+                    let op = Op::Apply {
+                        patch,
+                        to: ApplyTo::Index,
+                        reverse: false,
+                    };
+                    self.run_op(format!("stage hunk in {path}"), op);
+                }
+            }
+            SectionValue::Group(Group::Untracked) => {
+                let paths = self
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.untracked.clone())
+                    .unwrap_or_default();
+                self.run_op("stage untracked files", Op::Stage(paths));
+            }
+            SectionValue::Group(Group::Unstaged) => self.stage_all(),
+            SectionValue::File {
+                area: DiffArea::Staged,
+                ..
+            }
+            | SectionValue::Hunk {
+                area: DiffArea::Staged,
+                ..
+            }
+            | SectionValue::Group(Group::Staged) => self.message = Some("already staged".into()),
+            _ => self.message = Some("nothing to stage here".into()),
+        }
+    }
+
+    pub(super) fn stage_all(&mut self) {
+        self.run_op("stage all tracked", Op::StageTracked);
+    }
+
+    pub(super) fn unstage_at_point(&mut self) {
+        match self.value_at_point() {
+            SectionValue::File {
+                area: DiffArea::Staged,
+                path,
+            } => {
+                let op = Op::Unstage {
+                    paths: Pathspec::Paths(vec![path.clone()]),
+                    unborn: !self.head_exists(),
+                };
+                self.run_op(format!("unstage {path}"), op);
+            }
+            SectionValue::Hunk {
+                area: DiffArea::Staged,
+                path,
+                hunk_idx,
+            } => {
+                if let Some(patch) =
+                    self.patch_at_point(DiffArea::Staged, &path, hunk_idx, LineOp::Unstage)
+                {
+                    let op = Op::Apply {
+                        patch,
+                        to: ApplyTo::Index,
+                        reverse: true,
+                    };
+                    self.run_op(format!("unstage hunk in {path}"), op);
+                }
+            }
+            SectionValue::Group(Group::Staged) => self.unstage_all(),
+            SectionValue::File {
+                area: DiffArea::Untracked | DiffArea::Unstaged,
+                ..
+            }
+            | SectionValue::Hunk {
+                area: DiffArea::Unstaged,
+                ..
+            } => self.message = Some("not staged".into()),
+            _ => self.message = Some("nothing to unstage here".into()),
+        }
+    }
+
+    pub(super) fn unstage_all(&mut self) {
+        let op = Op::Unstage {
+            paths: Pathspec::All,
+            unborn: !self.head_exists(),
+        };
+        self.run_op("unstage all", op);
+    }
+
+    pub(super) fn discard_at_point(&mut self) {
+        match self.value_at_point() {
+            SectionValue::File {
+                area: DiffArea::Untracked,
+                path,
+            } => self.confirm_op(
+                format!("Delete untracked {path}?"),
+                format!("delete {path}"),
+                Op::Clean(vec![path]),
+            ),
+            SectionValue::File {
+                area: DiffArea::Unstaged,
+                path,
+            } => self.confirm_op(
+                format!("Discard changes to {path}?"),
+                format!("discard {path}"),
+                Op::DiscardUnstaged(Pathspec::Paths(vec![path])),
+            ),
+            SectionValue::Hunk {
+                area: DiffArea::Unstaged,
+                path,
+                hunk_idx,
+            } => {
+                // Whole-hunk only: line-level discard is easy to fat-finger.
+                let Some(patch) = self.buffers.last().and_then(|b| {
+                    let fd = b.find_file(DiffArea::Unstaged, &path)?;
+                    Some(patch::hunk_patch(fd, fd.hunks.get(hunk_idx)?))
+                }) else {
+                    return;
+                };
+                let op = Op::Apply {
+                    patch,
+                    to: ApplyTo::Worktree,
+                    reverse: true,
+                };
+                self.confirm_op(
+                    format!("Discard this hunk in {path}?"),
+                    format!("discard hunk in {path}"),
+                    op,
+                );
+            }
+            SectionValue::Group(Group::Untracked) => {
+                let paths = self
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.untracked.clone())
+                    .unwrap_or_default();
+                if paths.is_empty() {
+                    self.message = Some("nothing to discard here".into());
+                    return;
+                }
+                self.confirm_op(
+                    format!("Delete {} untracked file(s)?", paths.len()),
+                    "delete untracked files",
+                    Op::Clean(paths),
+                );
+            }
+            SectionValue::Group(Group::Unstaged) => self.confirm_op(
+                "Discard all unstaged changes?".into(),
+                "discard all unstaged",
+                Op::DiscardUnstaged(Pathspec::All),
+            ),
+            SectionValue::Group(Group::Staged) => self.discard_staged(),
+            SectionValue::File {
+                area: DiffArea::Staged,
+                ..
+            }
+            | SectionValue::Hunk {
+                area: DiffArea::Staged,
+                ..
+            } => self.message = Some("unstage first, then discard".into()),
+            _ => self.message = Some("nothing to discard here".into()),
+        }
+    }
+
+    /// Restoring to HEAD wipes the index and worktree for the staged paths;
+    /// without a HEAD there is nothing to restore to.
+    fn discard_staged(&mut self) {
+        if !self.head_exists() {
+            self.message = Some("nothing committed yet".into());
+            return;
+        }
+        // The pre-rename path too, so a rename reverts cleanly.
+        let paths: Vec<String> = self
+            .snapshot
+            .iter()
+            .flat_map(|s| s.staged.iter())
+            .flat_map(|fd| std::iter::once(fd.path.clone()).chain(fd.old_path.clone()))
+            .collect();
+        if paths.is_empty() {
+            self.message = Some("nothing to discard here".into());
+            return;
+        }
+        self.confirm_op(
+            "Discard all staged changes?".into(),
+            "discard all staged",
+            Op::DiscardStaged(paths),
+        );
+    }
+
+    /// The patch for the hunk at point: one line when the cursor is on a
+    /// `+`/`-` body line, the whole hunk otherwise.
+    fn patch_at_point(
+        &self,
+        area: DiffArea,
+        path: &str,
+        hunk_idx: usize,
+        op: LineOp,
+    ) -> Option<String> {
+        let buf = self.buffers.last()?;
+        let fd = buf.find_file(area, path)?;
+        let hunk = fd.hunks.get(hunk_idx)?;
+        let cur = buf.pane.current()?;
+        cur.body_idx
+            .filter(|_| !cur.is_heading)
+            .and_then(|line| patch::line_patch(fd, hunk, line, op))
+            .or_else(|| Some(patch::hunk_patch(fd, hunk)))
+    }
+
+    pub(super) fn visit_at_point(&mut self) {
+        let Some(rev) = self.rev_at_point() else {
+            self.message = Some("nothing to visit here".into());
+            return;
+        };
+        let read = rev.clone();
+        self.load_revision(rev.to_string(), Some(rev), move |git| git.revision(&read));
+    }
+
+    /// Copy the revision the current buffer is about (`y b`): the commit a
+    /// revision buffer shows, else the commit at point, falling back to the
+    /// current branch.
+    pub(super) fn copy_buffer_revision(&mut self) {
+        let shown = self
+            .buffers
+            .last()
+            .filter(|b| b.kind == BufferKind::Revision)
+            .and_then(|b| b.rev.clone());
+        let rev = shown
+            .or_else(|| match self.value_at_point() {
+                SectionValue::Commit { hash } => Rev::parse(&hash).ok(),
+                _ => None,
+            })
+            .map(|r| r.to_string())
+            .or_else(|| self.current_branch())
+            .unwrap_or_else(|| "HEAD".into());
+        self.copy(rev);
+    }
+
+    /// Copy the value at point (`y s`): a commit hash, a stash, or a path.
+    pub(super) fn copy_at_point(&mut self) {
+        let value = match self.value_at_point() {
+            SectionValue::Commit { hash } => hash,
+            SectionValue::Stash { index } => Rev::stash(index).to_string(),
+            SectionValue::File { path, .. } | SectionValue::Hunk { path, .. } => path,
+            _ => {
+                self.message = Some("nothing to copy here".into());
+                return;
+            }
+        };
+        self.copy(value);
+    }
+
+    fn copy(&mut self, value: String) {
+        self.message = Some(format!("copied: {value}"));
+        self.clipboard_request = Some(value);
+    }
+}

@@ -12,7 +12,7 @@ pub enum DiffArea {
     Committed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hunk {
     pub old_start: u32,
     pub old_count: u32,
@@ -51,7 +51,7 @@ impl FileDiff {
 
 /// One row of the log buffer and of the status "Recent commits" list (which
 /// leaves `author`/`date` empty).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LogEntry {
     /// Abbreviated hash.
     pub hash: String,
