@@ -15,12 +15,14 @@ macro_rules! theme {
     ($($field:ident: $default:expr => $key:literal),+ $(,)?) => {
         #[derive(Debug, Clone)]
         pub struct Theme {
-            $(pub $field: Color),+
+            $(pub $field: Color,)+
+            /// The symbols drawn with the colours; `ascii = true` swaps them.
+            pub glyphs: Glyphs,
         }
 
         impl Default for Theme {
             fn default() -> Self {
-                Self { $($field: $default),+ }
+                Self { $($field: $default,)+ glyphs: Glyphs::UNICODE }
             }
         }
 
@@ -68,7 +70,21 @@ theme! {
     repo_state:      Color::Red      => "repo-state",        // "merging" etc.
     untracked:       Color::Magenta  => "untracked",
     todo_action:     Color::Magenta  => "todo-action",       // rebase todo verbs
+    gutter_section:  Color::Blue     => "gutter-section",    // the ▎ beside the section at point
+    chip_branch_bg:  Color::Reset    => "chip-branch-bg",    // text: branch
+    chip_remote_bg:  Color::Reset    => "chip-remote-bg",    // text: branch-remote
+    chip_tag_bg:     Color::Reset    => "chip-tag-bg",       // text: tag
+    chip_bookmark_bg: Color::Reset   => "chip-bookmark-bg",  // text: bookmark
+    graph_lane_1:    Color::Blue     => "graph-lane-1",      // git log lanes, cycling
+    graph_lane_2:    Color::Magenta  => "graph-lane-2",
+    graph_lane_3:    Color::LightRed => "graph-lane-3",
+    graph_lane_4:    Color::Green    => "graph-lane-4",
+    graph_lane_5:    Color::Yellow   => "graph-lane-5",
+    graph_lane_6:    Color::Cyan     => "graph-lane-6",
     // Diffs
+    line_number:     Color::DarkGray => "line-number",       // the hunk's old/new line gutter
+    diff_add_word:   Color::Reset    => "diff-add-word",     // bg of the words an added line changed
+    diff_remove_word: Color::Reset   => "diff-remove-word",  // the same for a removed line
     hunk_header:     Color::Cyan     => "hunk-header",
     hunk_header_bg:  Color::Reset    => "hunk-header-bg",
     diff_add:        Color::Green    => "diff-add",
@@ -79,15 +95,20 @@ theme! {
     cursor_bg:       Color::DarkGray => "cursor-bg",
     search_match_bg: Color::Magenta  => "search-match-bg",   // bg of matched text
     search_match_fg: Color::LightCyan => "search-match-fg",  // fg of matched text
+    search_current_bg: Color::LightRed => "search-current-bg", // the match at point; also the scroll track's marks
+    search_current_fg: Color::Black  => "search-current-fg",
+    scroll_thumb:    Color::Gray     => "scroll-thumb",      // ┃ the viewport on the scroll track
+    scroll_track:    Color::DarkGray => "scroll-track",      // │ the rest of the buffer
+    sheet_bg:        Color::Reset    => "sheet-bg",          // bottom sheets and the search line
     bar_bg:          Color::Black    => "bar-bg",
     bar_fg:          Color::Gray     => "bar-fg",
     message:         Color::Cyan     => "message",
     warning:         Color::Yellow   => "warning",           // busy indicator, confirm
     error:           Color::Red      => "error",
     success:         Color::Green    => "success",
-    pill_git:        Color::Blue     => "pill-git",          // bottom-bar pill and top-bar segment, git
-    pill_jj:         Color::Magenta  => "pill-jj",           // the same for jj
-    pill_fg:         Color::Black    => "pill-fg",           // text on a pill
+    pill_git:        Color::Blue     => "mode-pill-git",     // bottom-bar pill, top-bar segment and sheet rule, git
+    pill_jj:         Color::Magenta  => "mode-pill-jj",      // the same for jj
+    pill_fg:         Color::Black    => "mode-pill-fg",      // text on a pill or a filled chip
     badge_bg:        Color::DarkGray => "badge-bg",          // "colocated", the inactive backend segment
     badge_fg:        Color::Gray     => "badge-fg",
     band_bg:         Color::Reset    => "band-bg",           // the git backend's warning band (text: warning)
@@ -144,6 +165,37 @@ pub fn preset_names() -> String {
         .join(", ")
 }
 
+/// The symbols the UI draws beside text. Every one is from the Box Drawing
+/// or Geometric Shapes blocks; `ascii = true` in config.toml swaps in
+/// plain ASCII for terminals without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Glyphs {
+    pub fold_open: char,
+    pub fold_closed: char,
+    /// A switch that is on, and a commit in the git log graph.
+    pub on: char,
+    pub off: char,
+    /// Marks the section at point.
+    pub gutter: char,
+}
+
+impl Glyphs {
+    pub const UNICODE: Glyphs = Glyphs {
+        fold_open: '▾',
+        fold_closed: '▸',
+        on: '●',
+        off: '○',
+        gutter: '▎',
+    };
+    pub const ASCII: Glyphs = Glyphs {
+        fold_open: 'v',
+        fold_closed: '>',
+        on: '*',
+        off: 'o',
+        gutter: '|',
+    };
+}
+
 /// `0xRRGGBB` literal to a truecolor `Color`. Keeps the per-theme palette
 /// tables readable; shared by every file in this module.
 pub(super) const fn rgb(hex: u32) -> Color {
@@ -175,7 +227,7 @@ mod tests {
     #[test]
     fn preset_resolves_known_and_rejects_unknown() {
         let t = Theme::preset("tokyo-night").expect("tokyo-night preset exists");
-        assert_eq!(t.diff_add_bg, Color::Rgb(0x23, 0x2e, 0x36));
+        assert_eq!(t.diff_add_bg, Color::Rgb(0x1c, 0x2f, 0x36));
         assert!(Theme::preset("no-such-theme").is_none());
         assert!(preset_names().contains("tokyo-night"));
     }

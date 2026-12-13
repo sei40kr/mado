@@ -2,7 +2,7 @@
 
 use ratatui::style::Color;
 
-use super::{Theme, rgb};
+use super::{Glyphs, Theme, rgb};
 
 pub(super) fn build() -> Theme {
     let base0 = rgb(0x414868);
@@ -31,7 +31,7 @@ pub(super) fn build() -> Theme {
         change_id: magenta,
         commit_id: blue,
         id_rest: fg,
-        bookmark: cyan,
+        bookmark: magenta,
         tag: yellow,
         working_copy: green,
         graph: fg,
@@ -51,17 +51,36 @@ pub(super) fn build() -> Theme {
         repo_state: red,
         untracked: magenta,
         todo_action: magenta,
+        gutter_section: blue,
+        chip_branch_bg: rgb(0x1f3a45),
+        chip_remote_bg: rgb(0x1d3834),
+        chip_tag_bg: rgb(0x3b3122),
+        chip_bookmark_bg: rgb(0x2e2944),
+        graph_lane_1: blue,
+        graph_lane_2: magenta,
+        graph_lane_3: orange,
+        graph_lane_4: green,
+        graph_lane_5: yellow,
+        graph_lane_6: dark_cyan,
         // Diffs
-        hunk_header: bg,
-        hunk_header_bg: rgb(0x404458),
+        line_number: rgb(0x737aa2),
+        diff_add_word: rgb(0x2c5552),
+        diff_remove_word: rgb(0x6a2b3c),
+        hunk_header: rgb(0x9aa5ce),
+        hunk_header_bg: rgb(0x20233a),
         diff_add: rgb(0x5caea2),
-        diff_add_bg: rgb(0x232e36),
+        diff_add_bg: rgb(0x1c2f36),
         diff_remove: rgb(0xc65e72),
-        diff_remove_bg: rgb(0x4a232b),
+        diff_remove_bg: rgb(0x33212d),
         // Chrome
         cursor_bg: hl_line,
-        search_match_bg: cyan,
-        search_match_fg: bg,
+        search_match_bg: rgb(0x3d5a66),
+        search_match_fg: base8,
+        search_current_bg: orange,
+        search_current_fg: bg,
+        scroll_thumb: base0,
+        scroll_track: hl_line,
+        sheet_bg: rgb(0x16161e),
         bar_bg: rgb(0x161720),
         bar_fg: fg,
         message: dark_cyan,
@@ -79,16 +98,17 @@ pub(super) fn build() -> Theme {
         toast_warning_bg: rgb(0x2e2a1f),
         toast_info_bg: rgb(0x1f3a45),
         // Menus (transient / which-key / help)
-        key: red,
+        key: yellow,
         input_prompt: yellow,
         picker_match: cyan,
         picker_marker: yellow,
-        picker_selected_bg: base0,
+        picker_selected_bg: rgb(0x2f3550),
         picker_selected_fg: Color::Reset,
         picker_count: base1,
         menu_title: magenta,
         command: blue,
         transient_argument: dark_green,
         help_border: dark_cyan,
+        glyphs: Glyphs::UNICODE,
     }
 }

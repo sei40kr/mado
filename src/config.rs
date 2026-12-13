@@ -3,6 +3,7 @@
 //! ```toml
 //! scrolloff = 3
 //! theme = "tokyo-night"   # a built-in preset (see theme::PRESETS)
+//! ascii = true            # draw >v*o| for ▸▾●○▎
 //!
 //! [colors]                # role names: see src/theme/mod.rs
 //! diff-add  = "green"     # layered on top of the chosen preset
@@ -47,6 +48,8 @@ pub type Binding = (String, String);
 pub struct Config {
     pub scrolloff: Option<usize>,
     pub theme: Option<String>,
+    /// Draw ASCII in place of the Box Drawing and Geometric Shapes symbols.
+    pub ascii: bool,
     pub colors: Vec<(String, String)>,
     /// `[keys.global]`: shared commands, bound in both backends.
     pub shared_keys: Vec<Binding>,
@@ -93,6 +96,10 @@ pub fn parse(table: &Table) -> (Config, Vec<String>) {
                 None => w.push("config: scrolloff must be a number of lines".into()),
             },
             "theme" => cfg.theme = string(value, "theme", &mut w),
+            "ascii" => match value.as_bool() {
+                Some(on) => cfg.ascii = on,
+                None => w.push("config: ascii must be true or false".into()),
+            },
             "colors" => cfg.colors = strings(value, "[colors]", &mut w),
             "keys" => {
                 for (sub, value) in sub_tables(value, "[keys]", &mut w) {
@@ -339,6 +346,9 @@ pub fn theme(cfg: &Config, w: &mut Vec<String>) -> Theme {
             w.push(format!("config: {e}"));
         }
     }
+    if cfg.ascii {
+        theme.glyphs = crate::theme::Glyphs::ASCII;
+    }
     theme
 }
 
@@ -354,6 +364,7 @@ mod tests {
     const VALID: &str = r#"
 scrolloff = 5
 theme = "tokyo-night"
+ascii = true
 
 [colors]
 diff-add = "green"
@@ -382,6 +393,7 @@ log_revset = "::@"
     fn a_valid_file_applies_without_warnings() {
         let (cfg, mut w) = parsed(VALID);
         assert_eq!(cfg.scrolloff, Some(5));
+        assert_eq!(theme(&cfg, &mut w).glyphs, crate::theme::Glyphs::ASCII);
         assert_eq!(cfg.log_revset.as_deref(), Some("::@"));
         assert_eq!(
             cfg.guard,
