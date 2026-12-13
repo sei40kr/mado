@@ -24,9 +24,13 @@ use crate::jj::app::command::Menu;
 use crate::jj::app::menu::{self, TransientAction};
 
 use super::App;
+pub use rebase::Moves;
 
 impl App {
     pub(super) fn open_transient(&mut self, menu: Menu) {
+        if menu == Menu::Rebase {
+            self.load_moves();
+        }
         self.transient = Some(menu::open(menu));
     }
 

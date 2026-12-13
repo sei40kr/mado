@@ -161,6 +161,12 @@ pub enum Event {
     },
     /// What an operation did, for the op log that opened it.
     SummaryReady { op: OperationId, summary: OpSummary },
+    /// Which revisions near `point` the Rebase menu's scopes move.
+    MovesReady {
+        point: CommitId,
+        with_descendants: Vec<CommitId>,
+        branch: Vec<CommitId>,
+    },
 }
 
 impl From<Event> for AppEvent {
@@ -223,6 +229,8 @@ pub struct App {
     /// don't jump to a different entry after a trim.
     pub process_log_dropped: usize,
     pub snapshot: Option<StatusSnapshot>,
+    /// What the open Rebase menu shows moving.
+    pub moves: Option<Box<ops::Moves>>,
     pub search: SearchState,
     pub should_quit: bool,
     /// `g t` asked the session to switch backends.
@@ -272,6 +280,7 @@ impl App {
             process_log: Vec::new(),
             process_log_dropped: 0,
             snapshot: None,
+            moves: None,
             search: SearchState::default(),
             should_quit: false,
             switch_requested: false,
@@ -369,6 +378,11 @@ impl App {
             Event::OpShowReady { op, text } => self.on_op_show_ready(op, text),
             Event::FilesReady { commit_id, files } => self.on_files_ready(commit_id, files),
             Event::SummaryReady { op, summary } => self.on_summary_ready(op, summary),
+            Event::MovesReady {
+                point,
+                with_descendants,
+                branch,
+            } => self.on_moves_ready(point, with_descendants, branch),
         }
     }
 

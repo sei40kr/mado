@@ -90,3 +90,32 @@ fn skip_emptied_abandons_a_change_the_destination_already_has() {
     // The abandoned change's bookmark falls back onto its parent.
     assert_eq!(repo.show("b", "commit_id"), repo.show("d", "commit_id"));
 }
+
+#[test]
+fn commit_ids_resolve_what_with_descendants_would_move() {
+    let repo = forked(Repo::init());
+    let id = |r: &str| repo.show(r, "commit_id");
+
+    let moved = repo
+        .cli()
+        .commit_ids(&rev("b:: & (a | b | c | d)"))
+        .unwrap();
+
+    let mut moved: Vec<String> = moved.iter().map(ToString::to_string).collect();
+    moved.sort();
+    let mut want = vec![id("b"), id("c")];
+    want.sort();
+    assert_eq!(moved, want);
+}
+
+#[test]
+fn the_command_line_is_the_one_rebase_runs() {
+    let repo = Repo::init();
+    let line = repo.cli().rebase_command_line(&Rebase {
+        kind: RebaseKind::WithDescendants,
+        rev: rev("b"),
+        onto: rev("main@origin"),
+        emptied: EmptiedCommits::Skip,
+    });
+    assert_eq!(line, "jj rebase -s b -d main@origin --skip-emptied");
+}

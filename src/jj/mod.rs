@@ -16,9 +16,9 @@ pub mod fake;
 use std::path::Path;
 
 use op::{
-    BookmarkOp, Commit, Describe, DiffQuery, DiffTool, Fetch, LogQuery, Message, Metaedit,
-    NewChange, OperationId, Push, Rebase, Restore, Revert, Revset, Squash, SquashMessage, TagOp,
-    WorkspaceOp,
+    BookmarkOp, Commit, CommitId, Describe, DiffQuery, DiffTool, Fetch, LogQuery, Message,
+    Metaedit, NewChange, OperationId, Push, Rebase, Restore, Revert, Revset, Squash, SquashMessage,
+    TagOp, WorkspaceOp,
 };
 use types::{LogRow, OpLogRow, OpSummary, RevisionView, StatusSnapshot};
 
@@ -67,6 +67,10 @@ pub trait Jj: Send + Sync {
     fn op_show(&self, op: &OperationId) -> Result<String, JjError>;
     /// What an operation did, in brief: what TAB shows in the op log.
     fn op_summary(&self, op: &OperationId) -> Result<OpSummary, JjError>;
+    /// The full commit ids `revset` resolves to.
+    fn commit_ids(&self, revset: &Revset) -> Result<Vec<CommitId>, JjError>;
+    /// The command line `rebase` would run, for previews.
+    fn rebase_command_line(&self, op: &Rebase) -> String;
 
     // ---- headless mutations ----
     fn describe(&self, op: &Describe, msg: &Message) -> Result<Outcome, JjError>;

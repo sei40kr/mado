@@ -10,7 +10,7 @@ use crate::jj::app::command::{Command, Menu};
 use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::types::DiffArea;
 use crate::ui::command::{FoldCmd, Shared};
-use crate::ui::render::{self, MenuExtras, Pill, Screen, help_lines};
+use crate::ui::render::{self, Pill, Screen, help_lines};
 
 use super::{App, BufferKind};
 
@@ -139,6 +139,7 @@ impl App {
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
         let buffer = kind.mode_name();
         let hints = self.hints();
+        let extras = self.rebase_extras().unwrap_or_default();
         let pane = self.buffers.last_mut().map(|b| &mut b.pane);
         render::draw(
             f,
@@ -159,7 +160,7 @@ impl App {
                 transient: self.transient.as_deref(),
                 behind: self.behind.as_deref().or(self.transient.as_deref()),
                 gating: None,
-                extras: MenuExtras::default(),
+                extras,
                 hints,
                 confirm: self.confirm.as_ref().map(|c| c.prompt.as_str()),
                 busy: self.busy.as_deref(),
@@ -181,6 +182,7 @@ pub(crate) mod tests {
     use crate::jj::app::build::tests::rev;
     use crate::jj::app::section::SectionValue;
     use crate::jj::app::tests::app;
+    use crate::jj::fake::FakeJj;
     use crate::jj::op::{BookmarkRef, ChangeId, CommitId, RepoPath};
     use crate::jj::types::{FileDiff, Hunk, LogRow, RevEntry, StatusSnapshot};
     use crate::theme::Theme;
@@ -319,9 +321,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// The status buffer of `snapshot`, in the tokyo-night theme.
-    pub(crate) fn status_app_of(snapshot: StatusSnapshot) -> App {
-        let (mut app, _fake, rx) = app();
+    type Parts = (App, Arc<FakeJj>, crossbeam_channel::Receiver<AppEvent>);
+
+    /// The status buffer of `snapshot`, in the tokyo-night theme, with the
+    /// fake under it and the channel its workers report on.
+    pub(crate) fn status_parts(snapshot: StatusSnapshot) -> Parts {
+        let (mut app, fake, rx) = app();
         app.theme = Theme::preset("tokyo-night").unwrap();
         app.refresh();
         // The fake's own (empty) snapshot read; replace it with ours.
@@ -331,18 +336,26 @@ pub(crate) mod tests {
             panic!("expected the snapshot read");
         };
         app.on_snapshot(generation, Ok(snapshot));
-        app
+        (app, fake, rx)
+    }
+
+    pub(crate) fn status_app_of(snapshot: StatusSnapshot) -> App {
+        status_parts(snapshot).0
     }
 
     /// The canvas's status buffer, point on the revision below `@`.
-    pub(crate) fn canvas_app() -> App {
-        let mut app = status_app_of(canvas_snapshot());
+    pub(crate) fn canvas_parts() -> Parts {
+        let (mut app, fake, rx) = status_parts(canvas_snapshot());
         let pane = &mut app.buffers[0].pane;
         assert!(pane.seek(|v| matches!(
             v,
             SectionValue::Revision { change_id, .. } if change_id.as_str() == "ytoqrzxn"
         )));
-        app
+        (app, fake, rx)
+    }
+
+    pub(crate) fn canvas_app() -> App {
+        canvas_parts().0
     }
 
     pub(crate) fn render_at(app: &mut App, width: u16, height: u16) -> TestBackend {

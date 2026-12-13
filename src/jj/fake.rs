@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use super::op::{
-    BookmarkOp, Commit, Describe, DiffQuery, DiffTool, Fetch, LogQuery, Message, Metaedit,
-    NewChange, OperationId, Push, Rebase, Restore, Revert, Revset, Squash, SquashMessage, TagOp,
-    WorkspaceOp,
+    BookmarkOp, Commit, CommitId, Describe, DiffQuery, DiffTool, Fetch, LogQuery, Message,
+    Metaedit, NewChange, OperationId, Push, Rebase, Restore, Revert, Revset, Squash, SquashMessage,
+    TagOp, WorkspaceOp,
 };
 use super::types::{LogRow, OpLogRow, OpSummary, RevisionView, StatusSnapshot};
 use super::{Jj, JjError, Outcome};
@@ -41,6 +41,7 @@ pub enum Call {
     Split(Revset),
     RestoreInEditor(Restore, Option<DiffTool>),
     OpSummary(OperationId),
+    CommitIds(Revset),
 }
 
 #[derive(Default)]
@@ -95,6 +96,16 @@ impl Jj for FakeJj {
     fn op_summary(&self, op: &OperationId) -> Result<OpSummary, JjError> {
         self.calls.lock().unwrap().push(Call::OpSummary(op.clone()));
         Ok(OpSummary::default())
+    }
+    fn commit_ids(&self, revset: &Revset) -> Result<Vec<CommitId>, JjError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(Call::CommitIds(revset.clone()));
+        Ok(Vec::new())
+    }
+    fn rebase_command_line(&self, op: &Rebase) -> String {
+        super::cli::rebase_command_line(op)
     }
     fn describe(&self, op: &Describe, msg: &Message) -> Result<Outcome, JjError> {
         self.record(Call::Describe(op.clone(), Some(msg.clone())))

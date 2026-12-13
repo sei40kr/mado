@@ -9,11 +9,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use super::op::{
-    Author, BookmarkOp, Checkout, Commit, Deletions, Describe, Destination, DiffFormat, DiffQuery,
-    DiffRange, DiffTool, EmptiedCommits, EmptiedSource, Fetch, HunkSelection, LogQuery, LogScope,
-    Message, Metaedit, NewChange, OperationId, Placement, Push, PushScope, Rebase, RebaseKind,
-    Restore, RestoreDescendants, RestoreSource, Revert, Revset, RunMode, Squash, SquashMessage,
-    SquashSource, TagOp, Whitespace, WorkspaceOp,
+    Author, BookmarkOp, Checkout, Commit, CommitId, Deletions, Describe, Destination, DiffFormat,
+    DiffQuery, DiffRange, DiffTool, EmptiedCommits, EmptiedSource, Fetch, HunkSelection, LogQuery,
+    LogScope, Message, Metaedit, NewChange, OperationId, Placement, Push, PushScope, Rebase,
+    RebaseKind, Restore, RestoreDescendants, RestoreSource, Revert, Revset, RunMode, Squash,
+    SquashMessage, SquashSource, TagOp, Whitespace, WorkspaceOp,
 };
 use super::types::{LogRow, OpLogRow, OpSummary, RevisionView, StatusSnapshot};
 use super::{Jj, JjError, Outcome, parse};
@@ -469,6 +469,16 @@ impl Jj for JjCli {
         Ok(parse::parse_op_show(&out.stdout))
     }
 
+    fn commit_ids(&self, revset: &Revset) -> Result<Vec<CommitId>, JjError> {
+        let template = r#"commit_id ++ "\n""#;
+        let out = self.read(&["log", "--no-graph", "-r", revset.as_str(), "-T", template])?;
+        Ok(out
+            .stdout
+            .lines()
+            .filter_map(|l| CommitId::parse(l).ok())
+            .collect())
+    }
+
     fn describe(&self, op: &Describe, msg: &Message) -> Result<Outcome, JjError> {
         self.then_reset_author(op.author, &op.rev, || {
             self.run(&describe_args(op, Some(msg)))
@@ -499,16 +509,11 @@ impl Jj for JjCli {
     }
 
     fn rebase(&self, op: &Rebase) -> Result<Outcome, JjError> {
-        let kind = match op.kind {
-            RebaseKind::Revision => "-r",
-            RebaseKind::WithDescendants => "-s",
-            RebaseKind::Branch => "-b",
-        };
-        let mut a = vec!["rebase", kind, op.rev.as_str(), "-d", op.onto.as_str()];
-        if op.emptied == EmptiedCommits::Skip {
-            a.push("--skip-emptied");
-        }
-        self.run(&a)
+        self.run(&rebase_args(op))
+    }
+
+    fn rebase_command_line(&self, op: &Rebase) -> String {
+        rebase_command_line(op)
     }
 
     fn metaedit(&self, op: &Metaedit) -> Result<Outcome, JjError> {
@@ -708,6 +713,25 @@ fn run_in(dir: &Path, args: &[&str], ignore_working_copy: bool) -> Result<Captur
 }
 
 /// Human-readable command line for messages and the process log.
+fn rebase_args(op: &Rebase) -> Vec<&str> {
+    let kind = match op.kind {
+        RebaseKind::Revision => "-r",
+        RebaseKind::WithDescendants => "-s",
+        RebaseKind::Branch => "-b",
+    };
+    let mut a = vec!["rebase", kind, op.rev.as_str(), "-d", op.onto.as_str()];
+    if op.emptied == EmptiedCommits::Skip {
+        a.push("--skip-emptied");
+    }
+    a
+}
+
+/// The command line `rebase` runs. The fake renders through it too, so
+/// previews in app tests show the real command.
+pub(crate) fn rebase_command_line(op: &Rebase) -> String {
+    display_cmd(&rebase_args(op))
+}
+
 fn display_cmd(args: &[&str]) -> String {
     let mut s = String::from("jj");
     for a in args {
