@@ -15,6 +15,7 @@ mod reset;
 pub(super) mod revert;
 mod sequencer;
 pub(super) mod stash;
+pub(super) mod tag;
 #[cfg(test)]
 mod testing;
 pub(super) mod variable;
@@ -55,6 +56,7 @@ impl App {
             Menu::Revert => Box::new(TransientState::new(&revert::REVERT)),
             Menu::Reset => Box::new(TransientState::new(&reset::RESET)),
             Menu::Stash => Box::new(TransientState::new(&stash::STASH)),
+            Menu::Tag => Box::new(TransientState::new(&tag::TAG)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -80,6 +82,7 @@ impl App {
             (Some(Menu::CherryPick), "=s") => list(args::STRATEGIES),
             (Some(Menu::Revert), "-m") => list(args::MAINLINES),
             (Some(Menu::Revert), "=s") => list(args::STRATEGIES),
+            (Some(Menu::Tag), "-u") => self.git.list(List::SigningKeys),
             _ => Vec::new(),
         }
     }
@@ -105,6 +108,7 @@ impl App {
             TransientAction::Revert(action, options) => self.revert_action(action, options),
             TransientAction::Reset(mode) => self.reset_action(mode),
             TransientAction::Stash(action, untracked) => self.stash_action(action, untracked),
+            TransientAction::Tag(action, options) => self.tag_action(action, options),
         }
     }
 
