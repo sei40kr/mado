@@ -121,6 +121,11 @@ impl Refspec {
     pub fn matching() -> Self {
         Self(":".into())
     }
+
+    /// A leading `+` makes git push it with `--force`.
+    pub fn forces(&self) -> bool {
+        self.0.starts_with('+')
+    }
 }
 
 /// Paths to act on: all of them, or the listed ones.

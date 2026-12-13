@@ -11,12 +11,18 @@ use super::{App, BufferKind, Confirm, PendingAction};
 impl App {
     /// Run `op` in the background under `desc`.
     pub(super) fn run_op(&mut self, desc: impl Into<String>, op: Op) {
+        if !self.permit_op(&op) {
+            return;
+        }
         let run = self.guarded_op(op);
         self.run_bg(desc, run);
     }
 
     /// Ask before running `op`.
     pub(super) fn confirm_op(&mut self, prompt: String, desc: impl Into<String>, op: Op) {
+        if !self.permit_op(&op) {
+            return;
+        }
         let run = Box::new(self.guarded_op(op));
         self.confirm = Some(Confirm {
             prompt,

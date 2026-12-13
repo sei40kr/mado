@@ -8,7 +8,7 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 
 use crate::git::guard::{Effect, Guarded, JjSide, Policy, Reason, Verdict};
-use crate::git::op::{Op, ResetMode, Sequencer};
+use crate::git::op::{Op, Push, Refspec, ResetMode, Sequencer};
 use crate::git::{Git, GitError, Outcome};
 use crate::ui::render::Gating;
 use crate::ui::toast::{Toast, Tone};
@@ -166,6 +166,20 @@ impl App {
     pub(super) fn permit_action(&mut self, action: &A) -> bool {
         let verdict = self.verdict(effect(action));
         self.act_on(verdict, Some(action))
+    }
+
+    /// Whether `op` may run, for what only the finished op shows: a refspec
+    /// typed with a leading `+` force-pushes though no menu switch forced.
+    pub(super) fn permit_op(&mut self, op: &Op) -> bool {
+        let forced = |p: &Push| {
+            !(p.options.force || p.options.force_with_lease)
+                && p.refspecs.iter().any(Refspec::forces)
+        };
+        if !matches!(op, Op::Push(p) if forced(p)) {
+            return true;
+        }
+        let verdict = self.verdict(Effect::Breaks(Guarded::ForcePush));
+        self.act_on(verdict, None)
     }
 
     fn act_on(&mut self, verdict: Verdict, action: Option<&A>) -> bool {
@@ -396,6 +410,22 @@ mod tests {
         // Reading still works.
         keys(&mut app, "l");
         assert!(app.transient.is_some());
+    }
+
+    #[test]
+    fn a_refspec_led_by_plus_is_a_blocked_force_push() {
+        let (mut app, fake, _rx) = status_app();
+        colocated(&mut app, Level::Strict, Arc::default());
+        app.run_op(
+            "push",
+            Op::Push(Push {
+                remote: crate::git::op::Name::parse("origin").unwrap(),
+                refspecs: vec![Refspec::parse("+main:main").unwrap()],
+                options: Default::default(),
+            }),
+        );
+        assert!(fake.calls().is_empty());
+        assert_eq!(app.message.as_deref(), Some("git push --force was not run"));
     }
 
     #[test]

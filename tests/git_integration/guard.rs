@@ -144,3 +144,21 @@ fn blocked_operations_leave_the_repository_as_it_was() {
     assert!(app.input.is_none(), "no picker opened");
     assert_eq!(repo.id("HEAD"), head);
 }
+
+#[test]
+fn a_refspec_led_by_plus_is_blocked_as_a_force_push() {
+    let remote = Repo::bare();
+    let repo = Repo::clone_of(&remote)
+        .commit("a.txt", "base\n", "add a")
+        .git(&["push", "-q", "origin", "main"])
+        .commit("a.txt", "rewritten\n", "rewrite a");
+    jj(&repo, &["git", "init", "--colocate"]);
+    let published = remote.id("main");
+    let (mut app, _rx) = app(&repo);
+    // Push, explicit refspecs, to origin.
+    keys(&mut app, "Pr");
+    keys(&mut app, "origin\n");
+    keys(&mut app, "+main:main\n");
+    assert_eq!(app.message.as_deref(), Some("git push --force was not run"));
+    assert_eq!(remote.id("main"), published);
+}
