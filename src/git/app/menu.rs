@@ -45,6 +45,7 @@ pub enum TransientAction {
     Reset(crate::git::op::ResetMode),
     Stash(super::ops::stash::StashAction, crate::git::op::Untracked),
     Tag(super::ops::tag::TagAction, crate::git::op::TagOptions),
+    Log(super::ops::log::LogAction, crate::git::op::LogOptions),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

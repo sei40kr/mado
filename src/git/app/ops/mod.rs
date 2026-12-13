@@ -6,6 +6,7 @@ pub(super) mod branch;
 pub(super) mod cherry_pick;
 mod commit;
 pub(super) mod fetch;
+pub(super) mod log;
 pub(super) mod merge;
 pub(super) mod pull;
 pub(super) mod push;
@@ -57,6 +58,7 @@ impl App {
             Menu::Reset => Box::new(TransientState::new(&reset::RESET)),
             Menu::Stash => Box::new(TransientState::new(&stash::STASH)),
             Menu::Tag => Box::new(TransientState::new(&tag::TAG)),
+            Menu::Log => Box::new(TransientState::new(&log::LOG)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -83,6 +85,7 @@ impl App {
             (Some(Menu::Revert), "-m") => list(args::MAINLINES),
             (Some(Menu::Revert), "=s") => list(args::STRATEGIES),
             (Some(Menu::Tag), "-u") => self.git.list(List::SigningKeys),
+            (Some(Menu::Log), "-A") => self.git.list(List::RecentAuthors),
             _ => Vec::new(),
         }
     }
@@ -109,6 +112,7 @@ impl App {
             TransientAction::Reset(mode) => self.reset_action(mode),
             TransientAction::Stash(action, untracked) => self.stash_action(action, untracked),
             TransientAction::Tag(action, options) => self.tag_action(action, options),
+            TransientAction::Log(action, options) => self.log_action(action, options),
         }
     }
 

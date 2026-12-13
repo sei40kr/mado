@@ -31,6 +31,11 @@ pub(super) fn count(text: &str) -> Result<Option<NonZeroUsize>, String> {
     })
 }
 
+/// Free text git takes as one argument, so any text is valid.
+pub(super) fn text(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// A signing key. Its picker candidates read `KEYID uid`; the key id is
 /// the first word.
 pub(super) fn key_id(text: &str) -> Result<Option<KeyId>, String> {
@@ -45,6 +50,8 @@ mod tests {
     fn empty_clears_and_bad_text_is_refused() {
         assert_eq!(key_id(""), Ok(None));
         assert_eq!(count(""), Ok(None));
+        assert_eq!(text(""), None);
+        assert_eq!(text("fix bug"), Some("fix bug".into()));
         assert_eq!(count("2"), Ok(NonZeroUsize::new(2)));
         assert_eq!(count("0"), Err("0 is not a positive number".into()));
         assert_eq!(
