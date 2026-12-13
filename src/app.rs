@@ -134,7 +134,7 @@ pub struct Setup {
 
 /// jj beside the git backend in a colocated repository: what the guard
 /// reads of it, over the jj port.
-struct JjBeside(Arc<dyn jj::Jj>);
+pub struct JjBeside(pub Arc<dyn jj::Jj>);
 
 impl JjSide for JjBeside {
     fn state(&self) -> Result<JjState, String> {

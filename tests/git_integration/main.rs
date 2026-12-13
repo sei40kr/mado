@@ -16,6 +16,7 @@ mod cherry_pick;
 mod commit;
 mod discard;
 mod fetch;
+mod guard;
 mod log;
 mod merge;
 mod pull;
