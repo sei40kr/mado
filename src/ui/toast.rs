@@ -27,6 +27,9 @@ pub struct Toast {
     pub until: Option<Instant>,
 }
 
+/// The widest a success toast's line gets.
+const SUCCESS_WIDTH: usize = 54;
+
 impl Toast {
     /// A toast that leaves after `secs` seconds.
     pub fn new(tone: Tone, lines: Vec<Line<'static>>, secs: u64) -> Self {
@@ -65,9 +68,14 @@ impl Toast {
         let took = format!("{:.1}s", took.as_secs_f64());
         if status == 0 {
             let mut spans = vec![Span::raw(format!("✓ {cmd}"))];
-            if let Some(result) = lines.next() {
+            // The result gets what is left of a line that fits an 80-column
+            // screen, so the duration and the undo key always show.
+            let fixed = cmd.chars().count() + took.len() + undo.map_or(0, |k| k.len() + 7) + 8;
+            if let Some(result) = lines.next()
+                && SUCCESS_WIDTH > fixed + 8
+            {
                 spans.push(Span::raw("  → ").dim());
-                spans.push(Span::raw(truncate(result, 32)));
+                spans.push(Span::raw(truncate(result, SUCCESS_WIDTH - fixed)));
             }
             spans.push(Span::raw(format!("  {took}")).dim());
             if let Some(key) = undo {
@@ -201,7 +209,7 @@ mod tests {
         assert!(toast.until.is_some());
         assert_eq!(
             toast.lines[0].to_string(),
-            "✓ jj squash  → Working copy now at: nwyx 3f2e …  0.2s  u undo"
+            "✓ jj squash  → Working copy now at: nwy…  0.2s  u undo"
         );
     }
 
