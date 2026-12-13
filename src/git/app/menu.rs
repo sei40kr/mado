@@ -24,6 +24,8 @@ pub enum TransientAction {
     Push(super::ops::push::PushAction, crate::git::op::PushOptions),
     Pull(super::ops::pull::PullAction, crate::git::op::PullOptions),
     Fetch(super::ops::fetch::FetchAction, crate::git::op::FetchOptions),
+    Merge(super::ops::merge::MergeAction, crate::git::op::MergeOptions),
+    MergeAbort,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

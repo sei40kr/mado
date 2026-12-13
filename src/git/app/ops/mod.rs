@@ -1,15 +1,21 @@
 //! Transient plumbing: opening menus, the candidates of their pickers, and
 //! routing each action to the module that owns its menu family.
 
+mod args;
 pub(super) mod branch;
 mod commit;
 pub(super) mod fetch;
+pub(super) mod merge;
 pub(super) mod pull;
 pub(super) mod push;
 pub(super) mod remote;
+mod sequencer;
+#[cfg(test)]
+mod testing;
 pub(super) mod variable;
 
 use crate::git::op::List;
+use crate::git::types::RepoState;
 use crate::ui::transient::TransientState;
 
 use super::command::Menu;
@@ -26,6 +32,10 @@ impl App {
             Menu::Push => Box::new(TransientState::new(&push::PUSH)),
             Menu::Pull => self.pull_menu(),
             Menu::Fetch => Box::new(TransientState::new(&fetch::FETCH)),
+            Menu::Merge if self.stopped(RepoState::Merging) => {
+                Box::new(TransientState::new(&merge::MERGE_IN_PROGRESS))
+            }
+            Menu::Merge => Box::new(TransientState::new(&merge::MERGE)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -42,12 +52,11 @@ impl App {
 
     /// Candidates for the picker of the open menu's argument `key`. A
     /// free-text argument gets none; the picker still takes typed text.
-    #[expect(
-        clippy::match_single_binding,
-        reason = "each ported menu adds its arguments' candidates"
-    )]
     pub(super) fn arg_candidates(&self, key: &str) -> Vec<String> {
+        let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect();
         match (self.menu, key) {
+            (Some(Menu::Merge), "-A") => list(&["histogram", "minimal", "patience", "myers"]),
+            (Some(Menu::Merge), "-S") => self.git.list(List::SigningKeys),
             _ => Vec::new(),
         }
     }
@@ -62,6 +71,8 @@ impl App {
             TransientAction::Push(action, options) => self.push_action(action, options),
             TransientAction::Pull(action, options) => self.pull_action(action, options),
             TransientAction::Fetch(action, options) => self.fetch_action(action, options),
+            TransientAction::Merge(action, options) => self.merge_action(action, options),
+            TransientAction::MergeAbort => self.merge_abort(),
         }
     }
 
