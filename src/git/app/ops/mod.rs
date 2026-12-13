@@ -1,7 +1,9 @@
 //! Transient plumbing: opening menus, the candidates of their pickers, and
 //! routing each action to the module that owns its menu family.
 
+pub(super) mod branch;
 mod commit;
+pub(super) mod variable;
 
 use crate::git::op::List;
 use crate::ui::transient::TransientState;
@@ -15,6 +17,7 @@ impl App {
     pub(super) fn open_transient(&mut self, menu: Menu) {
         let opened: Box<dyn crate::ui::transient::OpenMenu<TransientAction>> = match menu {
             Menu::Commit => Box::new(TransientState::new(&menu::COMMIT)),
+            Menu::Branch => self.branch_menu(),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -45,6 +48,8 @@ impl App {
     pub(super) fn invoke_transient(&mut self, action: TransientAction) {
         match action {
             TransientAction::Commit(action, options) => self.commit_action(action, options),
+            TransientAction::Variable(key, var) => self.edit_variable(key, var),
+            TransientAction::Branch(action) => self.branch_action(action),
         }
     }
 
@@ -62,7 +67,6 @@ impl App {
 
     /// Prompt over a closed set: only a listed candidate submits, and an
     /// empty set says `empty` instead of opening.
-    #[expect(dead_code, reason = "the stash and remote menus use it once ported")]
     pub(super) fn pick_strict(
         &mut self,
         prompt: impl Into<String>,

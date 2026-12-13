@@ -167,7 +167,7 @@ impl App {
         self.after_mutation();
     }
 
-    fn after_mutation(&mut self) {
+    pub(super) fn after_mutation(&mut self) {
         self.refresh_process_log_pane();
         if self.buffer_kind() != BufferKind::Status {
             self.reload_current();
@@ -289,7 +289,7 @@ impl App {
         }
     }
 
-    fn push_process_entry(&mut self, entry: Outcome) {
+    pub(super) fn push_process_entry(&mut self, entry: Outcome) {
         self.process_log.push(entry);
         if self.process_log.len() > PROCESS_LOG_MAX {
             let excess = self.process_log.len() - PROCESS_LOG_MAX;
@@ -300,7 +300,7 @@ impl App {
 }
 
 /// What the process log records when git could not be run at all.
-fn failed(e: GitError) -> Outcome {
+pub(super) fn failed(e: GitError) -> Outcome {
     Outcome {
         cmd: "git".into(),
         status: -1,

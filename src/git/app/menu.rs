@@ -17,6 +17,9 @@ pub type TransientResult = transient::TransientResult<TransientAction>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransientAction {
     Commit(CommitAction, CommitOptions),
+    /// Edit the variable shown by the item with this key.
+    Variable(&'static str, super::ops::variable::VarState),
+    Branch(super::ops::branch::BranchAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

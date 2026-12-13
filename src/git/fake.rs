@@ -27,6 +27,8 @@ pub struct FakeGit {
     revs: Mutex<HashMap<String, String>>,
     variables: Mutex<HashMap<String, String>>,
     plan: Mutex<Vec<TodoEntry>>,
+    merge_base: Mutex<Option<String>>,
+    unmerged: Mutex<bool>,
 }
 
 impl FakeGit {
@@ -79,6 +81,15 @@ impl FakeGit {
         *self.plan.lock().unwrap() = plan;
     }
 
+    pub fn set_merge_base(&self, base: &str) {
+        *self.merge_base.lock().unwrap() = Some(base.into());
+    }
+
+    /// Answer `is_ancestor` with false.
+    pub fn set_unmerged(&self) {
+        *self.unmerged.lock().unwrap() = true;
+    }
+
     fn record(&self, call: Call) -> Result<Outcome, GitError> {
         self.calls.lock().unwrap().push(call);
         Ok(Outcome {
@@ -125,10 +136,10 @@ impl Git for FakeGit {
             .cloned()
     }
     fn is_ancestor(&self, _: &Rev, _: &Rev) -> bool {
-        true
+        !*self.unmerged.lock().unwrap()
     }
     fn merge_base(&self, _: &Rev, _: &Rev) -> Option<String> {
-        None
+        self.merge_base.lock().unwrap().clone()
     }
     fn variable(&self, var: &Variable) -> Option<String> {
         self.variables.lock().unwrap().get(&var.key()).cloned()
@@ -140,6 +151,14 @@ impl Git for FakeGit {
         None
     }
     fn run(&self, op: &Op) -> Result<Outcome, GitError> {
+        // Config writes stick, so a re-read sees them.
+        if let Op::SetVariable(var, value) = op {
+            let mut variables = self.variables.lock().unwrap();
+            match value {
+                Some(v) => variables.insert(var.key(), v.clone()),
+                None => variables.remove(&var.key()),
+            };
+        }
         self.record(Call::Run(op.clone()))
     }
     fn run_in_editor(&self, op: &Op) -> Result<Outcome, GitError> {
