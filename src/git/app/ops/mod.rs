@@ -11,6 +11,7 @@ pub(super) mod pull;
 pub(super) mod push;
 pub(super) mod rebase;
 pub(super) mod remote;
+pub(super) mod revert;
 mod sequencer;
 #[cfg(test)]
 mod testing;
@@ -46,6 +47,10 @@ impl App {
                 Box::new(TransientState::new(&cherry_pick::CHERRY_PICK_IN_PROGRESS))
             }
             Menu::CherryPick => Box::new(TransientState::new(&cherry_pick::CHERRY_PICK)),
+            Menu::Revert if self.stopped(RepoState::Reverting) => {
+                Box::new(TransientState::new(&revert::REVERT_IN_PROGRESS))
+            }
+            Menu::Revert => Box::new(TransientState::new(&revert::REVERT)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -69,6 +74,8 @@ impl App {
             (Some(Menu::Merge), "-S") => self.git.list(List::SigningKeys),
             (Some(Menu::CherryPick), "-m") => list(args::MAINLINES),
             (Some(Menu::CherryPick), "=s") => list(args::STRATEGIES),
+            (Some(Menu::Revert), "-m") => list(args::MAINLINES),
+            (Some(Menu::Revert), "=s") => list(args::STRATEGIES),
             _ => Vec::new(),
         }
     }
@@ -91,6 +98,7 @@ impl App {
             TransientAction::CherryPick(action, options) => {
                 self.cherry_pick_action(action, options)
             }
+            TransientAction::Revert(action, options) => self.revert_action(action, options),
         }
     }
 

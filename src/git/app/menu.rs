@@ -38,6 +38,10 @@ pub enum TransientAction {
         super::ops::cherry_pick::CherryPickAction,
         crate::git::op::CherryPickOptions,
     ),
+    Revert(
+        super::ops::revert::RevertAction,
+        crate::git::op::RevertOptions,
+    ),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
