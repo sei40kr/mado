@@ -414,6 +414,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn search_as_the_canvas_draws_it() {
+        let (mut app, fake, rx) = app();
+        fake.set_snapshot(canvas_snapshot());
+        canvas_status(&mut app, &rx);
+        goto(&mut app, "Head");
+        crate::git::app::tests::keys(&mut app, "/left");
+        insta::assert_snapshot!(render_at(&mut app, 110, 34));
+    }
+
     /// The refs the design canvas's checkout picker lists.
     fn canvas_refs() -> Vec<crate::git::types::RefEntry> {
         use crate::git::types::{RefEntry, RefKind};

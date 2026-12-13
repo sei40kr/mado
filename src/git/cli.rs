@@ -1240,6 +1240,21 @@ mod tests {
     }
 
     #[test]
+    fn command_line_joins_the_steps_of_an_op() {
+        let op = Op::Seq(vec![
+            Op::Checkout(rev("main")),
+            Op::DeleteBranch {
+                name: Name::parse("topic").unwrap(),
+                force: false,
+            },
+        ]);
+        let steps: Vec<String> = steps(&op).iter().map(|s| display_cmd(&s.args)).collect();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(command_line(&op), steps.join(" && "));
+        assert!(command_line(&op).starts_with("git checkout main && git branch"));
+    }
+
+    #[test]
     fn log_command_lines() {
         let query = LogQuery {
             revs: LogRevs::Revs(vec![rev("HEAD"), rev("origin/main")]),
