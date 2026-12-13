@@ -12,7 +12,8 @@ use notify_debouncer_mini::notify::RecommendedWatcher;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::layout::Rect;
-use ratatui::text::Line;
+use ratatui::style::Stylize;
+use ratatui::text::{Line, Span};
 
 use crate::detect::{Choice, Repo};
 use crate::git::cli::GitCli;
@@ -46,6 +47,73 @@ pub enum Backend {
 }
 
 type Watcher = Option<Debouncer<RecommendedWatcher>>;
+
+/// What `g t` carries from one backend to the other: the buffer in front
+/// and the thing at point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carry {
+    pub view: View,
+    pub at: Option<Anchor>,
+    /// The buffer in front when the other backend has no such buffer
+    /// ("op log"); the landing then shows status and says so.
+    pub unmatched: Option<String>,
+}
+
+/// A kind of buffer both backends have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum View {
+    Status,
+    Log,
+    /// One commit's buffer, by its commit id.
+    Revision(String),
+    ProcessLog,
+}
+
+/// A thing both backends show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Anchor {
+    /// A repository-relative path.
+    File(String),
+    /// A commit id, or a prefix of one.
+    Commit(String),
+}
+
+impl Anchor {
+    /// Whether `id`, a commit id or a prefix of one, names the anchored
+    /// commit. git abbreviates to 7 hex digits and jj to 8, so either may
+    /// be the prefix of the other.
+    pub fn is_commit(&self, id: &str) -> bool {
+        matches!(self, Anchor::Commit(c) if !id.is_empty() && (c.starts_with(id) || id.starts_with(c.as_str())))
+    }
+
+    pub fn is_file(&self, path: &str) -> bool {
+        matches!(self, Anchor::File(p) if p == path)
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Anchor::File(path) => path,
+            Anchor::Commit(id) => &id[..id.len().min(8)],
+        }
+    }
+}
+
+/// The toast a backend raises once `g t` has landed in it: where point
+/// went, or why it could not follow.
+pub fn landed(backend: &str, carry: &Carry, found: bool) -> Toast {
+    let mut text = format!("⇄ switched to {backend}");
+    if let Some(kind) = &carry.unmatched {
+        text.push_str(&format!(" · {backend} has no {kind}, showing status"));
+    }
+    match (&carry.at, found) {
+        (Some(at), true) => text.push_str(&format!(" · point kept on {}", at.name())),
+        (Some(at), false) => {
+            text.push_str(&format!(" · {} is not here, point at the top", at.name()))
+        }
+        (None, _) => {}
+    }
+    Toast::line(Tone::Info, text)
+}
 
 /// Everything needed to open the repository in either backend, kept so
 /// `g t` can open the other one.
@@ -165,11 +233,49 @@ impl Session {
         }
     }
 
+    /// `g t`: open the repository in the other backend, carrying the
+    /// buffer in front and point over. A repository only one backend can
+    /// drive stays where it is, with a toast saying why.
     fn switch_backend(&mut self) {
-        self.toasts.push(Toast::line(
-            Tone::Info,
-            "switching backends is not ready yet",
-        ));
+        let (target, busy) = match &self.backend {
+            Backend::Jj(app) => (Choice::Git, app.busy.clone()),
+            Backend::Git(app) => (Choice::Jj, app.busy.clone()),
+        };
+        if let Some(busy) = busy {
+            self.set_message(format!("g t: wait for {busy} to finish"));
+            return;
+        }
+        if let Some((toast, message)) = refusal(&self.setup.repo, target) {
+            self.toasts.push(toast);
+            self.set_message(message);
+            return;
+        }
+        let carry = match &self.backend {
+            Backend::Jj(app) => app.carry(),
+            Backend::Git(app) => app.carry(),
+        };
+        let (mut backend, watcher) = match self.setup.open(target) {
+            Ok(opened) => opened,
+            Err(e) => {
+                self.toasts
+                    .push(Toast::sticky(Tone::Error, vec![Line::from(e)]));
+                return;
+            }
+        };
+        // A fresh jj backend's first read snapshots the working copy, so it
+        // sees what git changed.
+        match &mut backend {
+            Backend::Jj(app) => {
+                app.land(carry);
+                app.refresh();
+            }
+            Backend::Git(app) => {
+                app.land(carry);
+                app.refresh();
+            }
+        }
+        self.backend = backend;
+        self._watcher = watcher;
     }
 
     fn refresh(&mut self) {
@@ -314,6 +420,46 @@ impl Session {
     }
 }
 
+/// Why `g t` cannot reach `target` in `repo`: a toast and the status-bar
+/// message.
+fn refusal(repo: &Repo, target: Choice) -> Option<(Toast, String)> {
+    let path = crate::detect::display_path(repo.root());
+    let (name, other, why, hint, fix) = match (repo, target) {
+        (Repo::Git { .. }, Choice::Jj) => (
+            "jj",
+            "git",
+            format!("{path} is a plain git repo (no .jj)."),
+            "To use jj here, set it up first: ",
+            "jj git init",
+        ),
+        (
+            Repo::Jj {
+                colocated: false, ..
+            },
+            Choice::Git,
+        ) => (
+            "git",
+            "jj",
+            format!("{path} is a jj repo without a git working copy."),
+            "To colocate it with git: ",
+            "jj git colocation enable",
+        ),
+        _ => return None,
+    };
+    let toast = Toast::new(
+        Tone::Warning,
+        vec![
+            Line::from(format!("⚠ Can't switch to {name}")).bold(),
+            Line::from(why),
+            Line::from(vec![Span::raw(hint).dim(), Span::raw(fix)]),
+            Line::from("closes by itself in 5s · ESC now").dim(),
+        ],
+        5,
+    );
+    let message = format!("g t: the {name} backend is unavailable in this repo · still in {other}");
+    Some((toast, message))
+}
+
 /// The spinner's frame time.
 const SPIN: Duration = Duration::from_millis(80);
 
@@ -428,6 +574,76 @@ pub(crate) mod tests {
 
     /// The keys mado adds (`g t`, `$`) and the shared ones mean the same
     /// in both backends, and a shared name resolves in both.
+    fn press(session: &mut Session, keys: &str) {
+        for key in parse_keys(keys).unwrap() {
+            session.update(AppEvent::Key(KeyEvent::new(key.code, key.mods)));
+        }
+    }
+
+    #[test]
+    fn g_t_in_a_plain_git_repo_stays_in_git_and_says_why() {
+        let (app, _fake, _rx) = git::app::tests::status_app();
+        let repo = Repo::Git {
+            root: "/src/plain".into(),
+        };
+        let mut session = session(repo, Backend::Git(app));
+        press(&mut session, "g t");
+        assert!(matches!(session.backend, Backend::Git(_)));
+        insta::assert_snapshot!(render(&mut session, 80, 16));
+    }
+
+    #[test]
+    fn g_t_in_a_jj_repo_without_git_hints_at_colocation() {
+        let (app, _fake, _rx) = jj::app::tests::app();
+        let repo = Repo::Jj {
+            root: "/src/solo".into(),
+            colocated: false,
+        };
+        let mut session = session(repo, Backend::Jj(app));
+        press(&mut session, "g t");
+        assert!(matches!(session.backend, Backend::Jj(_)));
+        let toast: Vec<String> = session
+            .toasts
+            .iter()
+            .next()
+            .unwrap()
+            .lines
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        assert_eq!(toast[0], "⚠ Can't switch to git");
+        assert_eq!(
+            toast[2],
+            "To colocate it with git: jj git colocation enable"
+        );
+    }
+
+    #[test]
+    fn landing_says_where_point_went() {
+        let carry = |at, unmatched: Option<&str>| Carry {
+            view: View::Status,
+            at,
+            unmatched: unmatched.map(Into::into),
+        };
+        let text = |t: Toast| t.lines[0].to_string();
+        assert_eq!(
+            text(landed(
+                "jj",
+                &carry(Some(Anchor::File("a.rs".into())), None),
+                true
+            )),
+            "⇄ switched to jj · point kept on a.rs"
+        );
+        assert_eq!(
+            text(landed("git", &carry(None, Some("op log")), false)),
+            "⇄ switched to git · git has no op log, showing status"
+        );
+        assert!(Anchor::Commit("8d7c6b5a".into()).is_commit("8d7c6b5"));
+        assert!(Anchor::Commit("8d7c6b5".into()).is_commit("8d7c6b5a"));
+        assert!(!Anchor::Commit("8d7c6b5".into()).is_commit("8d7c6b6"));
+        assert!(!Anchor::Commit("8d7c6b5".into()).is_commit(""));
+    }
+
     #[test]
     fn shared_commands_bind_alike_in_both_backends() {
         let git = git::app::command::default_keymaps();

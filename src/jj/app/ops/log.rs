@@ -10,7 +10,7 @@ use crate::jj::types::rev_candidates;
 use super::super::{App, Input};
 
 impl App {
-    pub(super) fn log_action(&mut self, action: TransientAction) {
+    pub(in crate::jj::app) fn log_action(&mut self, action: TransientAction) {
         match action {
             TransientAction::LogDefault(limit) => {
                 let title = log_title(self.log_revset.as_ref(), limit);

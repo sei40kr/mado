@@ -21,6 +21,7 @@ pub mod menu;
 mod ops;
 mod search;
 pub mod section;
+mod switch;
 mod todo;
 mod workers;
 
@@ -216,6 +217,8 @@ pub struct App {
     pub should_quit: bool,
     /// `g t` asked the session to switch backends.
     pub switch_requested: bool,
+    /// What `g t` carried here, until the buffer it lands in is read.
+    landing: Option<crate::app::Carry>,
     editor_request: Option<EditorRequest>,
     /// Text to place on the system clipboard. The main loop owns the
     /// terminal, so it performs the copy after `update`.
@@ -259,6 +262,7 @@ impl App {
             search: SearchState::default(),
             should_quit: false,
             switch_requested: false,
+            landing: None,
             editor_request: None,
             clipboard_request: None,
             refresh_gen: 0,

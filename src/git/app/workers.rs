@@ -222,6 +222,7 @@ impl App {
             buf.log_query = Some(query);
             self.buffers.push(buf);
         }
+        self.try_land(BufferKind::Log);
     }
 
     pub(super) fn on_revision_ready(
@@ -244,6 +245,7 @@ impl App {
             buf.committed = view.files;
             self.buffers.push(buf);
         }
+        self.try_land(BufferKind::Revision);
     }
 
     pub(super) fn on_refs_ready(&mut self, entries: Vec<RefEntry>, replace: bool) {
@@ -277,6 +279,7 @@ impl App {
                         buf.staged = snapshot.staged.clone();
                     }
                     self.snapshot = Some(snapshot);
+                    self.try_land(BufferKind::Status);
                 }
                 Err(e) => self.message = Some(format!("refresh failed: {e}")),
             }

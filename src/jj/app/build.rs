@@ -260,6 +260,7 @@ pub fn push_log_rows(t: &Theme, parent: &mut Section, rows: &[LogRow]) {
                     &format!("rev:{}", e.change_id),
                     SectionValue::Revision {
                         change_id: e.change_id.clone(),
+                        commit_id: e.commit_id.clone(),
                     },
                     rev_log_line(t, e),
                 );
@@ -622,7 +623,8 @@ pub(super) mod tests {
         assert_eq!(
             root.children[0].value,
             SectionValue::Revision {
-                change_id: ChangeId::parse("abc").unwrap()
+                change_id: ChangeId::parse("abc").unwrap(),
+                commit_id: CommitId::parse("abcd1234").unwrap(),
             }
         );
         // The graph line attaches to the preceding revision's body.

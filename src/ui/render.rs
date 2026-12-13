@@ -481,15 +481,6 @@ pub struct TopBar<'a> {
 pub fn draw_top_bar(f: &mut Frame, area: Rect, t: &Theme, bar: &TopBar) {
     let base = Style::new().bg(t.bar_bg).fg(t.bar_fg);
     let badge = Style::new().bg(t.badge_bg).fg(t.badge_fg);
-    let mut left = vec![
-        Span::raw(" mado").bold(),
-        Span::raw(format!("  {}  ", bar.repo)).dim(),
-    ];
-    if bar.colocated {
-        left.push(Span::styled(" colocated ", badge));
-        left.push(Span::raw("  "));
-    }
-    left.push(Span::raw(bar.title.to_string()));
     let mut right = vec![Span::raw("backend ").dim()];
     for seg in &bar.backends {
         let mut style = if seg.active {
@@ -510,6 +501,20 @@ pub fn draw_top_bar(f: &mut Frame, area: Rect, t: &Theme, bar: &TopBar) {
     let right = Line::from(right);
     let right_width = (right.width() as u16).min(area.width);
     let left_width = area.width - right_width;
+
+    let mut tail = Vec::new();
+    if bar.colocated {
+        tail.push(Span::styled(" colocated ", badge));
+        tail.push(Span::raw("  "));
+    }
+    tail.push(Span::raw(bar.title.to_string()));
+    let fixed = " mado".len() + 4 + tail.iter().map(Span::width).sum::<usize>() + 1;
+    let repo = keep_tail(bar.repo, (left_width as usize).saturating_sub(fixed));
+    let mut left = vec![
+        Span::raw(" mado").bold(),
+        Span::raw(format!("  {repo}  ")).dim(),
+    ];
+    left.extend(tail);
     f.render_widget(
         Paragraph::new(sanitize_line(&Line::from(left))).style(base),
         Rect::new(area.x, area.y, left_width, 1),
@@ -518,6 +523,16 @@ pub fn draw_top_bar(f: &mut Frame, area: Rect, t: &Theme, bar: &TopBar) {
         Paragraph::new(right).style(base),
         Rect::new(area.x + left_width, area.y, right_width, 1),
     );
+}
+
+/// The last `width` columns of `s`, led by `…` when it had to be cut.
+fn keep_tail(s: &str, width: usize) -> String {
+    let len = s.chars().count();
+    if len <= width {
+        return s.to_string();
+    }
+    let kept: String = s.chars().skip(len + 1 - width.max(1)).collect();
+    format!("…{kept}")
 }
 
 /// Bordered panel anchored to the bottom of the screen (transient/which-key).
@@ -630,6 +645,13 @@ fn draw_help(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_tail_cuts_the_front() {
+        assert_eq!(keep_tail("~/src/mado", 20), "~/src/mado");
+        assert_eq!(keep_tail("/tmp/a/b/colo", 6), "…/colo");
+        assert_eq!(keep_tail("abc", 0), "…");
+    }
     use ratatui::style::Color;
 
     #[test]

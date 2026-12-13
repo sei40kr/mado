@@ -109,6 +109,7 @@ mod tests {
             &mut app,
             SectionValue::Revision {
                 change_id: ChangeId::parse("xyz").unwrap(),
+                commit_id: crate::jj::op::CommitId::parse("abcd1234").unwrap(),
             },
         );
         (app, fake, rx)

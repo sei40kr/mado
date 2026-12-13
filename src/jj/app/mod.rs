@@ -21,6 +21,7 @@ pub mod menu;
 mod ops;
 mod search;
 pub mod section;
+mod switch;
 mod workers;
 
 pub use search::SearchState;
@@ -200,6 +201,8 @@ pub struct App {
     pub should_quit: bool,
     /// `g t` asked the session to switch backends.
     pub switch_requested: bool,
+    /// What `g t` carried here, until the buffer it lands in is read.
+    landing: Option<crate::app::Carry>,
     editor_request: Option<EditorRequest>,
     /// Text to place on the system clipboard. The main loop owns the
     /// terminal, so it performs the copy after `update`.
@@ -244,6 +247,7 @@ impl App {
             search: SearchState::default(),
             should_quit: false,
             switch_requested: false,
+            landing: None,
             editor_request: None,
             clipboard_request: None,
             refresh_gen: 0,
@@ -409,7 +413,7 @@ impl App {
     /// commands use this DWIM rule.
     pub(crate) fn rev_at_point(&self) -> Revset {
         match self.buffers.last().map(|b| b.pane.value_at_cursor()) {
-            Some(SectionValue::Revision { change_id })
+            Some(SectionValue::Revision { change_id, .. })
             | Some(SectionValue::Workspace {
                 target: change_id, ..
             }) => change_id.into(),
@@ -431,7 +435,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::jj::app::menu::SquashChoices;
     use crate::jj::fake::{Call, FakeJj};

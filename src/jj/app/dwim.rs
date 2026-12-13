@@ -31,7 +31,7 @@ impl App {
             return;
         };
         let value = match pane.value_at_cursor() {
-            SectionValue::Revision { change_id } => change_id.to_string(),
+            SectionValue::Revision { change_id, .. } => change_id.to_string(),
             SectionValue::Operation { op_id } => op_id.to_string(),
             SectionValue::Workspace { name, .. } => name.to_string(),
             SectionValue::File { path, .. } | SectionValue::Hunk { path, .. } => path.to_string(),
@@ -49,7 +49,7 @@ impl App {
             return;
         };
         match pane.value_at_cursor() {
-            SectionValue::Revision { change_id } => self.load_revision(change_id.into(), false),
+            SectionValue::Revision { change_id, .. } => self.load_revision(change_id.into(), false),
             SectionValue::Operation { op_id } => self.load_op_show(op_id),
             SectionValue::Workspace {
                 target: change_id, ..
@@ -65,7 +65,7 @@ impl App {
             return;
         };
         match pane.value_at_cursor() {
-            SectionValue::Revision { change_id } => {
+            SectionValue::Revision { change_id, .. } => {
                 let rev = Revset::from(change_id);
                 self.confirm = Some(Confirm {
                     prompt: format!("Abandon revision {rev}?"),
@@ -118,7 +118,7 @@ impl App {
     /// The revision at point, or a "no revision at point" message.
     fn revision_at_point(&mut self) -> Option<Revset> {
         match self.buffers.last().map(|b| b.pane.value_at_cursor()) {
-            Some(SectionValue::Revision { change_id })
+            Some(SectionValue::Revision { change_id, .. })
             | Some(SectionValue::Workspace {
                 target: change_id, ..
             }) => Some(change_id.into()),

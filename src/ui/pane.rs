@@ -65,6 +65,18 @@ impl<V> Pane<V> {
             .unwrap_or_default()
     }
 
+    /// Put the cursor on the first section heading whose value satisfies
+    /// `pred`; false (cursor unmoved) when none does.
+    pub fn seek(&mut self, pred: impl Fn(&V) -> bool) -> bool {
+        let found = self.flat.iter().position(|f| {
+            f.is_heading && self.root.at_path(&f.path).is_some_and(|s| pred(&s.value))
+        });
+        if let Some(i) = found {
+            self.cursor = i;
+        }
+        found.is_some()
+    }
+
     // ---- navigation ------------------------------------------------------
 
     /// Route a grouped navigation command. `height` sizes the page motions.
@@ -494,6 +506,21 @@ mod tests {
         let cur = pane.current().unwrap();
         assert!(!cur.is_heading);
         assert_eq!(cur.line.to_string(), "B.0");
+    }
+
+    #[test]
+    fn seek_lands_on_the_first_matching_heading() {
+        let mut root = Section::<&str>::root();
+        for (key, value) in [("1", "a"), ("2", "b"), ("3", "b")] {
+            let mut s = Section::new(0, key, value, key.to_string().into());
+            s.push_body("body".to_string().into());
+            root.children.push(s);
+        }
+        let mut pane = Pane::new(root);
+        assert!(pane.seek(|v| *v == "b"));
+        assert_eq!(pane.current().unwrap().line.to_string(), "2");
+        assert!(!pane.seek(|v| *v == "c"));
+        assert_eq!(pane.current().unwrap().line.to_string(), "2");
     }
 
     #[test]

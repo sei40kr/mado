@@ -1,7 +1,7 @@
 //! What a jj section *is* — the value commands dispatch on (DWIM). The
 //! kernel's `Section<SectionValue>` trees carry it.
 
-use crate::jj::op::{ChangeId, OperationId, RepoPath, WorkspaceName};
+use crate::jj::op::{ChangeId, CommitId, OperationId, RepoPath, WorkspaceName};
 use crate::jj::types::DiffArea;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub enum SectionValue {
     },
     Revision {
         change_id: ChangeId,
+        /// What `g t` carries to git: the same commit there.
+        commit_id: CommitId,
     },
     Operation {
         op_id: OperationId,

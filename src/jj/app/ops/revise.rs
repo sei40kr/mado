@@ -27,7 +27,7 @@ fn squash_at(value: SectionValue) -> (Revset, Option<Fileset>) {
             path,
             ..
         } => (Revset::working_copy(), Some(Fileset::from(&path))),
-        SectionValue::Revision { change_id } => (change_id.into(), None),
+        SectionValue::Revision { change_id, .. } => (change_id.into(), None),
         _ => (Revset::working_copy(), None),
     }
 }
@@ -181,6 +181,7 @@ mod tests {
     fn squash_at_a_revision_takes_that_revision() {
         let rev = SectionValue::Revision {
             change_id: ChangeId::parse("xyz").unwrap(),
+            commit_id: crate::jj::op::CommitId::parse("abcd1234").unwrap(),
         };
         assert_eq!(squash_at(rev), (r("xyz"), None));
     }
@@ -208,6 +209,7 @@ mod tests {
             &mut app,
             SectionValue::Revision {
                 change_id: ChangeId::parse("xyz").unwrap(),
+                commit_id: crate::jj::op::CommitId::parse("abcd1234").unwrap(),
             },
         );
         app.invoke_transient(TransientAction::Squash(SquashChoices {
@@ -239,6 +241,7 @@ mod tests {
             &mut app,
             SectionValue::Revision {
                 change_id: ChangeId::parse("xyz").unwrap(),
+                commit_id: crate::jj::op::CommitId::parse("abcd1234").unwrap(),
             },
         );
         app.invoke_transient(TransientAction::Squash(SquashChoices {
