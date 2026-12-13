@@ -440,7 +440,10 @@ impl Session {
                 },
             ],
             switch_key,
-            op: None,
+            op: match &self.backend {
+                Backend::Jj(app) => app.top_bar_op(),
+                Backend::Git(_) => None,
+            },
         };
         render::draw_top_bar(f, top, theme, &bar);
         match &mut self.backend {

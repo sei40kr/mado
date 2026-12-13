@@ -268,6 +268,13 @@ pub(crate) fn change_id_spans(t: &Theme, rev: &RevEntry) -> [Span<'static>; 2] {
     )
 }
 
+/// An operation id cut to eight characters, the first four lit: op ids
+/// have no unique prefix to show.
+pub(crate) fn op_id_spans(t: &Theme, id: &str) -> [Span<'static>; 2] {
+    let short: String = id.chars().take(8).collect();
+    id_spans(t, &short, 4, Style::new().fg(t.op_id))
+}
+
 /// The change id, then the commit id.
 pub(crate) fn rev_ids(t: &Theme, rev: &RevEntry) -> Vec<Span<'static>> {
     let mut spans = change_id_spans(t, rev).to_vec();

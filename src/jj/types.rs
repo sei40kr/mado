@@ -165,6 +165,8 @@ pub struct StatusSnapshot {
     /// All local tags, for pickers.
     pub tags: Vec<TagName>,
     pub workspaces: Vec<WorkspaceRow>,
+    /// The operation the repository is at: what `undo` would undo.
+    pub operation: Option<OpEntry>,
 }
 
 /// Bookmarks plus a few revset symbols worth offering for completion.

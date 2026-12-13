@@ -2,7 +2,10 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::{Style, Stylize};
+use ratatui::text::{Line, Span};
 
+use crate::jj::app::build;
 use crate::jj::app::command::{Command, Menu};
 use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::types::DiffArea;
@@ -11,7 +14,28 @@ use crate::ui::render::{self, MenuExtras, Pill, Screen, help_lines};
 
 use super::{App, BufferKind};
 
+/// Columns of an operation's description in the top bar.
+const OP_DESCRIPTION_WIDTH: usize = 32;
+
 impl App {
+    /// The operation the repository is at, for the top bar: its id, what
+    /// it did and how long ago.
+    pub fn top_bar_op(&self) -> Option<Line<'static>> {
+        let op = self.snapshot.as_ref()?.operation.as_ref()?;
+        let t = &self.theme;
+        let mut description: String = op.description.chars().take(OP_DESCRIPTION_WIDTH).collect();
+        if description.len() < op.description.len() {
+            description.pop();
+            description.push('…');
+        }
+        let mut spans = build::op_id_spans(t, op.id.as_str()).to_vec();
+        spans.push(Span::styled(
+            format!(" {description} · {}", build::short_age(&op.time)),
+            Style::new().dim(),
+        ));
+        Some(Line::from(spans))
+    }
+
     /// The key bound to `cmd` in the buffer in front, for hints.
     pub(super) fn key_for(&self, cmd: Command) -> Option<String> {
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
@@ -325,6 +349,23 @@ pub(crate) mod tests {
     #[test]
     fn status_buffer() {
         insta::assert_snapshot!(render_at(&mut canvas_app(), 120, 32));
+    }
+
+    #[test]
+    fn the_top_bar_names_the_current_operation() {
+        use crate::app::tests::{colocated, render, session};
+        use crate::jj::op::OperationId;
+        use crate::jj::types::OpEntry;
+        let mut snapshot = canvas_snapshot();
+        snapshot.operation = Some(OpEntry {
+            graph: String::new(),
+            id: OperationId::parse("3f9a1c2b4d5e").unwrap(),
+            description: "snapshot working copy".into(),
+            time: "12 seconds ago".into(),
+            is_current: true,
+        });
+        let backend = crate::app::Backend::Jj(status_app_of(snapshot));
+        insta::assert_snapshot!(render(&mut session(colocated(), backend), 120, 6));
     }
 
     #[test]

@@ -1,0 +1,10 @@
+---
+source: src/jj/app/draw.rs
+expression: "render(&mut session(colocated(), backend), 120, 6)"
+---
+" mado  /src/rujutsu   colocated   status               op 3f9a1c2b snapshot working copy · 12s   backend  git  jj   g t "
+" Working copy  @ kpqxywon 3f2e1a9b  (no description set)                                                                "
+" Parent        ◆ zzmnrlox 8d7c6b5a   main  feat: transient menus                                                        "
+"                                                                                                                        "
+" ▾ Conflicts  1                                                                                                         "
+" JJ STATUS                                                                                         TAB collapse  ? help "

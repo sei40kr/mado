@@ -47,6 +47,11 @@ fn snapshot_reads_working_copy_diff_log_and_bookmarks() {
             .any(|b| matches!(b, BookmarkRef::Local(n) if n.as_str() == "main"))
     );
     assert!(snapshot.conflicts.is_empty());
+
+    // The operation the repository is at, for the top bar.
+    let op = snapshot.operation.expect("the current operation");
+    assert!(op.is_current);
+    assert_eq!(op.description, "snapshot working copy");
 }
 
 #[test]

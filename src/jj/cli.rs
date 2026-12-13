@@ -321,7 +321,7 @@ impl Jj for JjCli {
         }
         let working_copy = parse::parse_rev_entries(&wc_out.stdout).into_iter().next();
 
-        let (parents, diff, log, conflicts, bookmarks, tags, workspaces) =
+        let (parents, diff, log, conflicts, bookmarks, tags, workspaces, operation) =
             std::thread::scope(|s| {
                 let parents =
                     s.spawn(|| self.read(&["log", "--no-graph", "-r", "parents(@)", "-T", &tmpl]));
@@ -346,6 +346,9 @@ impl Jj for JjCli {
                 let tags = s.spawn(|| self.read(&["tag", "list", "-T", "name ++ \"\\n\""]));
                 let workspaces =
                     s.spawn(|| self.read(&["workspace", "list", "-T", WORKSPACE_TEMPLATE]));
+                let operation = s.spawn(|| {
+                    self.read(&["op", "log", "--no-graph", "-n", "1", "-T", OP_TEMPLATE])
+                });
                 (
                     parents.join().unwrap(),
                     diff.join().unwrap(),
@@ -354,7 +357,14 @@ impl Jj for JjCli {
                     bookmarks.join().unwrap(),
                     tags.join().unwrap(),
                     workspaces.join().unwrap(),
+                    operation.join().unwrap(),
                 )
+            });
+        let operation = parse::parse_op_rows(&operation?.stdout)
+            .into_iter()
+            .find_map(|row| match row {
+                OpLogRow::Op(op) => Some(op),
+                OpLogRow::Graph(_) => None,
             });
 
         let conflicts = match conflicts? {
@@ -371,6 +381,7 @@ impl Jj for JjCli {
             bookmarks: parse::parse_bookmarks(&bookmarks?.stdout),
             tags: parse::parse_tags(&tags?.stdout),
             workspaces: parse::parse_workspaces(&workspaces?.stdout),
+            operation,
         })
     }
 
