@@ -10,7 +10,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::Theme;
 use crate::ui::command::Command;
@@ -161,20 +161,40 @@ fn overlay<V, A>(s: &mut Screen<V, A>, main: Rect) -> (Vec<(Sheet, bool)>, bool)
     if s.pending.is_empty() || s.which_key.is_empty() {
         return (Vec::new(), false);
     }
-    let lines: Vec<Line<'static>> = std::mem::take(&mut s.which_key)
-        .into_iter()
-        .map(|(k, label)| {
-            Line::from(vec![
-                Span::styled(format!("{k:<8}"), Style::new().fg(t.key)),
-                Span::raw(label),
-            ])
+    // The keys in columns, filled top to bottom, as many as fit.
+    let entries = std::mem::take(&mut s.which_key);
+    let entry_w = entries
+        .iter()
+        .map(|(_, l)| UnicodeWidthStr::width(l.as_str()))
+        .max()
+        .unwrap_or(0)
+        + 2
+        + 8;
+    let cols = ((main.width as usize).saturating_sub(2) / (entry_w + 4)).max(1);
+    let rows = entries.len().div_ceil(cols).max(1);
+    let groups: Vec<SheetGroup> = entries
+        .chunks(rows)
+        .map(|chunk| SheetGroup {
+            title: Line::default(),
+            lines: chunk
+                .iter()
+                .map(|(k, label)| {
+                    Line::from(vec![
+                        Span::styled(format!("  {k:<6}"), Style::new().fg(t.key)),
+                        Span::raw(label.clone()),
+                    ])
+                })
+                .collect(),
+            wide: false,
         })
         .collect();
+    let mut body = layout_groups(&groups, main.width as usize);
+    body.remove(0);
     let sheet = Sheet {
         rule: s.pill.color,
         title: Line::from(Span::styled(format_keys(s.pending), Style::new().fg(t.key))),
         aside: Line::from(key_hint(t, "ESC", "cancel")),
-        body: lines,
+        body,
         scroll: 0,
     };
     (vec![(sheet, false)], false)
@@ -1012,6 +1032,38 @@ mod tests {
                 message: None,
                 help: None,
             }
+        }
+
+        #[test]
+        fn which_key_lists_the_prefix_keys_in_columns() {
+            let mut p = pane(20);
+            let pending = [crate::ui::keymap::KeyPress::new(
+                ratatui::crossterm::event::KeyCode::Char('z'),
+                ratatui::crossterm::event::KeyModifiers::NONE,
+            )];
+            let keys = [
+                ("a", "toggle"),
+                ("A", "toggle recursively"),
+                ("o", "open"),
+                ("c", "close"),
+                ("O", "open recursively"),
+                ("C", "close recursively"),
+                ("R", "open all"),
+                ("M", "close all"),
+            ];
+            let t = Theme::default();
+            insta::assert_snapshot!(render(
+                80,
+                16,
+                Screen {
+                    pending: &pending,
+                    which_key: keys
+                        .iter()
+                        .map(|(k, l)| (k.to_string(), l.to_string()))
+                        .collect(),
+                    ..screen(&t, Some(&mut p))
+                }
+            ));
         }
 
         #[test]
