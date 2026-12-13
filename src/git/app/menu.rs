@@ -21,6 +21,7 @@ pub enum TransientAction {
     Variable(&'static str, super::ops::variable::VarState),
     Branch(super::ops::branch::BranchAction),
     Remote(super::ops::remote::RemoteAction),
+    Push(super::ops::push::PushAction, crate::git::op::PushOptions),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

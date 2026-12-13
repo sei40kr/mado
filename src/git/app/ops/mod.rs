@@ -3,6 +3,7 @@
 
 pub(super) mod branch;
 mod commit;
+pub(super) mod push;
 pub(super) mod remote;
 pub(super) mod variable;
 
@@ -20,6 +21,7 @@ impl App {
             Menu::Commit => Box::new(TransientState::new(&menu::COMMIT)),
             Menu::Branch => self.branch_menu(),
             Menu::Remote => self.remote_menu(),
+            Menu::Push => Box::new(TransientState::new(&push::PUSH)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -53,6 +55,7 @@ impl App {
             TransientAction::Variable(key, var) => self.edit_variable(key, var),
             TransientAction::Branch(action) => self.branch_action(action),
             TransientAction::Remote(action) => self.remote_action(action),
+            TransientAction::Push(action, options) => self.push_action(action, options),
         }
     }
 
