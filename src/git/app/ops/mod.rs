@@ -3,6 +3,7 @@
 
 pub(super) mod branch;
 mod commit;
+pub(super) mod remote;
 pub(super) mod variable;
 
 use crate::git::op::List;
@@ -18,6 +19,7 @@ impl App {
         let opened: Box<dyn crate::ui::transient::OpenMenu<TransientAction>> = match menu {
             Menu::Commit => Box::new(TransientState::new(&menu::COMMIT)),
             Menu::Branch => self.branch_menu(),
+            Menu::Remote => self.remote_menu(),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -50,6 +52,7 @@ impl App {
             TransientAction::Commit(action, options) => self.commit_action(action, options),
             TransientAction::Variable(key, var) => self.edit_variable(key, var),
             TransientAction::Branch(action) => self.branch_action(action),
+            TransientAction::Remote(action) => self.remote_action(action),
         }
     }
 

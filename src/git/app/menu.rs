@@ -20,6 +20,7 @@ pub enum TransientAction {
     /// Edit the variable shown by the item with this key.
     Variable(&'static str, super::ops::variable::VarState),
     Branch(super::ops::branch::BranchAction),
+    Remote(super::ops::remote::RemoteAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,7 @@ macro_rules! switch {
         }
     };
 }
+pub(super) use switch;
 
 pub static COMMIT: MenuDef<CommitOptions> = MenuDef {
     title: "Commit",
