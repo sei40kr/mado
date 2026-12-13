@@ -34,6 +34,7 @@ pub enum Call {
     Edit(Revset),
     Duplicate(Revset),
     Absorb,
+    SnapshotWorkingCopy,
     Undo,
     Redo,
     OpRestore(OperationId),
@@ -140,6 +141,9 @@ impl Jj for FakeJj {
     }
     fn absorb(&self) -> Result<Outcome, JjError> {
         self.record(Call::Absorb)
+    }
+    fn snapshot_working_copy(&self) -> Result<Outcome, JjError> {
+        self.record(Call::SnapshotWorkingCopy)
     }
     fn undo(&self) -> Result<Outcome, JjError> {
         self.record(Call::Undo)

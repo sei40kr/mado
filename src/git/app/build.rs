@@ -9,6 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::section::{Group, Section, SectionValue};
 use crate::git::Outcome;
+use crate::git::guard::{JjState, Level};
 use crate::git::todo::{TodoAction, TodoEntry};
 use crate::git::types::{DiffArea, FileDiff, LogEntry, RefEntry, RefKind, StatusSnapshot};
 use crate::theme::Theme;
@@ -21,9 +22,15 @@ fn group_heading(t: &Theme, text: String) -> Line<'static> {
     Line::from(Span::styled(text, heading_style().fg(t.section_heading)))
 }
 
-pub fn build_status(t: &Theme, s: &StatusSnapshot) -> Section {
+/// `guard` is the guard's level in a colocated repository.
+pub fn build_status(t: &Theme, s: &StatusSnapshot, guard: Option<Level>) -> Section {
     let mut root = Section::root();
-    root.body = header_lines(t, s).into_iter().map(Rc::new).collect();
+    let mut header = Vec::new();
+    if let (Some(level), Some(jj)) = (guard, &s.jj) {
+        header.push(guard_band(t, level, jj, s.branch.detached));
+    }
+    header.extend(header_lines(t, s));
+    root.body = header.into_iter().map(Rc::new).collect();
 
     if !s.untracked.is_empty() {
         let mut g = Section::new(
@@ -191,7 +198,39 @@ fn header_lines(t: &Theme, s: &StatusSnapshot) -> Vec<Line<'static>> {
             Span::styled(state.word(), Style::new().fg(t.repo_state).bold()),
         ]));
     }
+    if let Some(jj) = &s.jj {
+        let (prefix, rest) = jj.change.split_at(jj.change_prefix.min(jj.change.len()));
+        out.push(Line::from(vec![
+            Span::styled("jj @:     ".to_string(), Style::new().dim()),
+            Span::styled(prefix.to_string(), Style::new().fg(t.change_id).bold()),
+            Span::styled(rest.to_string(), Style::new().fg(t.id_rest).dim()),
+            Span::raw(" "),
+            if jj.subject.is_empty() {
+                Span::styled("(no description set)", Style::new().fg(t.no_description))
+            } else {
+                Span::raw(jj.subject.clone())
+            },
+        ]));
+    }
     out
+}
+
+/// The warning band over a colocated repository's status: jj manages HEAD,
+/// and what the guard does about it.
+fn guard_band(t: &Theme, level: Level, jj: &JjState, detached: bool) -> Line<'static> {
+    let text = if jj.conflicted && level != Level::Off {
+        "⚠ jj has conflicts at @ or @-: git only reads until jj resolves them.".to_string()
+    } else {
+        let at = if detached { "detached at" } else { "at" };
+        let policy = match level {
+            Level::Strict => "Operations that break jj are blocked.",
+            Level::Warn => "Operations that break jj warn first.",
+            Level::Off => "The guard is off.",
+        };
+        let parent = &jj.parent[..jj.parent.len().min(8)];
+        format!("⚠ jj manages HEAD ({at} @- {parent}). {policy}")
+    };
+    Line::from(text).style(Style::new().bg(t.band_bg).fg(t.warning))
 }
 
 /// A file section with its hunks as children — shared by status and

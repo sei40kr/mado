@@ -46,6 +46,7 @@ impl App {
                 which_key,
                 input: self.input.as_ref().map(|i| &i.state),
                 transient: self.transient.as_deref(),
+                gating: None,
                 confirm: self.confirm.as_ref().map(|c| c.prompt.as_str()),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),

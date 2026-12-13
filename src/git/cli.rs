@@ -279,6 +279,7 @@ impl Git for GitCli {
             staged,
             stashes: parse::parse_stash_list(&stashes?.stdout),
             recent,
+            jj: None,
         })
     }
 

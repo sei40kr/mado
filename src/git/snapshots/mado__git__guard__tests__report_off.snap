@@ -1,0 +1,7 @@
+---
+source: src/git/guard.rs
+expression: "report(&policy(Level::Off, &[]), \"defaults\")"
+---
+git backend in a colocated jj repo · policy off (defaults)
+
+The guard is off: every git operation runs.

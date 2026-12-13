@@ -64,6 +64,9 @@ impl App {
             Menu::Submodule => Box::new(TransientState::new(&submodule::SUBMODULE)),
             Menu::Worktree => Box::new(TransientState::new(&worktree::WORKTREE)),
         };
+        if !self.admit_menu(menu, &*opened) {
+            return;
+        }
         self.transient = Some(opened);
         self.menu = Some(menu);
     }

@@ -119,6 +119,18 @@ pub enum TransientResult<A> {
     Unbound,
 }
 
+/// Whether an action may run here, as a backend's policy says; the menu
+/// shows each action's gate beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    /// Runs; the note, when there is one, says why that is safe here.
+    Open(Option<&'static str>),
+    /// Runs, with a warning; the text is what to use instead.
+    Warned(&'static str),
+    /// Does not run; the text is what to use instead.
+    Blocked(&'static str),
+}
+
 /// An open menu with its choice type erased, so an app can hold any menu
 /// that yields its action type `A`.
 pub trait OpenMenu<A> {
@@ -127,8 +139,10 @@ pub trait OpenMenu<A> {
     /// Answer a `Prompt` for the `Arg` with `key`. `Err` is a message for
     /// the user; the previous value stays.
     fn set_value(&mut self, key: &str, text: &str) -> Result<(), String>;
-    /// Lines for the bottom panel.
-    fn render_lines(&self, t: &Theme) -> Vec<Line<'static>>;
+    /// Lines for the bottom panel, each action beside its `gate`.
+    fn render_lines(&self, t: &Theme, gate: &dyn Fn(&A) -> Gate) -> Vec<Line<'static>>;
+    /// What each action item would run with the current choices.
+    fn actions(&self) -> Vec<A>;
 }
 
 /// A currently-open transient: the definition, the choices made so far and
@@ -239,7 +253,16 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
         }
     }
 
-    fn render_lines(&self, t: &Theme) -> Vec<Line<'static>> {
+    fn actions(&self) -> Vec<A> {
+        self.items()
+            .filter_map(|item| match item {
+                Item::Action { build, .. } => Some(build(&self.choices)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn render_lines(&self, t: &Theme, gate: &dyn Fn(&A) -> Gate) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         for group in self.def.groups {
             // A group can lose all its items (scoped variables without a
@@ -299,12 +322,8 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
                             Span::raw(desc.to_string()),
                         ]));
                     }
-                    Item::Action { key, desc, .. } => {
-                        out.push(Line::from(vec![
-                            Span::raw(" "),
-                            Span::styled(format!("{key:<4}"), Style::new().fg(t.key)),
-                            Span::raw(desc.to_string()),
-                        ]));
+                    Item::Action { key, desc, build } => {
+                        out.push(action_line(t, key, desc, gate(&build(&self.choices))));
                     }
                     Item::Variable { key, view, .. } => {
                         if let Some(view) = view(&self.choices) {
@@ -316,6 +335,35 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
         }
         out
     }
+}
+
+fn action_line(t: &Theme, key: &str, desc: &str, gate: Gate) -> Line<'static> {
+    let key = Span::styled(format!("{key:<4}"), Style::new().fg(t.key));
+    let padded = format!("{desc:<28} ");
+    let spans = match gate {
+        Gate::Open(None) => vec![key, Span::raw(desc.to_string())],
+        Gate::Open(Some(note)) => vec![
+            key,
+            Span::raw(padded),
+            Span::styled("✓ ", Style::new().fg(t.success)),
+            Span::styled(note, Style::new().dim()),
+        ],
+        Gate::Warned(instead) => vec![
+            key,
+            Span::raw(padded),
+            Span::styled("⚠ → ", Style::new().fg(t.warning)),
+            Span::raw(instead),
+        ],
+        Gate::Blocked(instead) => vec![
+            key.dim(),
+            Span::styled(padded, Style::new().dim()),
+            Span::styled("✗ → ", Style::new().fg(t.error)),
+            Span::raw(instead),
+        ],
+    };
+    let mut line = vec![Span::raw(" ")];
+    line.extend(spans);
+    Line::from(line)
 }
 
 /// `key name value`, or for a closed set every choice inline with the
@@ -429,7 +477,10 @@ mod tests {
     #[test]
     fn variables_hide_without_scope_and_edit_with_one() {
         let mut st = TransientState::new(&VARS);
-        assert!(st.render_lines(&Theme::default()).is_empty());
+        assert!(
+            st.render_lines(&Theme::default(), &|_| Gate::Open(None))
+                .is_empty()
+        );
         assert_eq!(st.on_key(&key('r')), TransientResult::Unbound);
 
         let mut st = TransientState::with_choices(&VARS, Some("main".into()));
@@ -440,7 +491,7 @@ mod tests {
                 action: "edit"
             }
         );
-        let lines = st.render_lines(&Theme::default());
+        let lines = st.render_lines(&Theme::default(), &|_| Gate::Open(None));
         assert_eq!(
             lines[1].to_string().trim_end(),
             " r   branch.main.rebase              [true|false|default:false]"

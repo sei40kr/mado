@@ -84,6 +84,8 @@ pub trait Jj: Send + Sync {
     fn edit(&self, rev: &Revset) -> Result<Outcome, JjError>;
     fn duplicate(&self, rev: &Revset) -> Result<Outcome, JjError>;
     fn absorb(&self) -> Result<Outcome, JjError>;
+    /// Record the working copy now (for the git backend, before a discard).
+    fn snapshot_working_copy(&self) -> Result<Outcome, JjError>;
     fn undo(&self) -> Result<Outcome, JjError>;
     fn redo(&self) -> Result<Outcome, JjError>;
     fn op_restore(&self, op: &OperationId) -> Result<Outcome, JjError>;

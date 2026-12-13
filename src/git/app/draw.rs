@@ -5,7 +5,8 @@ use ratatui::layout::Rect;
 
 use crate::ui::render::{self, Pill, Screen, help_lines};
 
-use super::{App, BufferKind};
+use super::menu::TransientAction;
+use super::{App, BufferKind, guard};
 
 impl App {
     /// The buffer in front's title, for the top bar.
@@ -28,6 +29,9 @@ impl App {
         };
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
         let buffer = kind.mode_name();
+        let conflicted = self.conflicted();
+        let colocated = self.colocated.as_ref();
+        let gate = move |a: &TransientAction| guard::gate(colocated, conflicted, a);
         let pane = self.buffers.last_mut().map(|b| &mut b.pane);
         render::draw(
             f,
@@ -46,6 +50,7 @@ impl App {
                 which_key,
                 input: self.input.as_ref().map(|i| &i.state),
                 transient: self.transient.as_deref(),
+                gating: guard::gating(colocated, &gate),
                 confirm: self.confirm.as_ref().map(|c| c.prompt.as_str()),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),

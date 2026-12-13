@@ -204,6 +204,27 @@ pub enum Op {
     Seq(Vec<Op>),
 }
 
+impl Op {
+    /// Whether it throws away working-copy changes no commit holds.
+    pub fn discards(&self) -> bool {
+        matches!(
+            self,
+            Op::DiscardUnstaged(_)
+                | Op::DiscardStaged(_)
+                | Op::Clean(_)
+                | Op::Apply {
+                    to: ApplyTo::Worktree,
+                    reverse: true,
+                    ..
+                }
+                | Op::Reset {
+                    mode: ResetMode::Hard | ResetMode::Worktree,
+                    ..
+                }
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyTo {
     Index,

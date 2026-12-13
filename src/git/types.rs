@@ -155,4 +155,6 @@ pub struct StatusSnapshot {
     pub staged: Arc<Vec<FileDiff>>,
     pub stashes: Vec<StashInfo>,
     pub recent: Vec<LogEntry>,
+    /// jj's side, in a colocated repository.
+    pub jj: Option<crate::git::guard::JjState>,
 }

@@ -16,10 +16,12 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
 use crate::detect::{Choice, Repo};
+use crate::git::app::guard::Colocated;
 use crate::git::cli::GitCli;
-use crate::git::guard::Policy;
+use crate::git::guard::{JjSide, JjState, Policy};
 use crate::jj::cli::JjCli;
-use crate::jj::op::Revset;
+use crate::jj::op::{LogQuery, LogScope, Revset};
+use crate::jj::types::{LogRow, RevEntry};
 use crate::theme::Theme;
 use crate::ui::command::Shared;
 use crate::ui::keymap::Keymaps;
@@ -130,6 +132,63 @@ pub struct Setup {
     pub guard: Policy,
 }
 
+/// jj beside the git backend in a colocated repository: what the guard
+/// reads of it, over the jj port.
+struct JjBeside(Arc<dyn jj::Jj>);
+
+impl JjSide for JjBeside {
+    fn state(&self) -> Result<JjState, String> {
+        let wc = Revset::working_copy();
+        let query = LogQuery {
+            scope: LogScope::Revset(
+                Revset::parse(&format!("{wc} | {}", wc.parents())).map_err(|e| e.to_string())?,
+            ),
+            limit: None,
+        };
+        let rows = self.0.log(&query).map_err(|e| e.to_string())?;
+        let revs: Vec<&RevEntry> = rows
+            .iter()
+            .filter_map(|row| match row {
+                LogRow::Rev(entry) => Some(entry),
+                LogRow::Graph(_) => None,
+            })
+            .collect();
+        let at = revs
+            .iter()
+            .find(|e| e.is_working_copy)
+            .ok_or("jj shows no working-copy commit")?;
+        let parent = revs.iter().find(|e| !e.is_working_copy);
+        Ok(JjState {
+            change: at.change_id.to_string(),
+            change_prefix: at.change_id_prefix_len,
+            subject: at.subject.clone(),
+            parent: parent.map(|p| p.commit_id.to_string()).unwrap_or_default(),
+            conflicted: revs.iter().any(|e| e.has_conflict),
+        })
+    }
+
+    fn snapshot(&self) -> Result<(), String> {
+        match self.0.snapshot_working_copy() {
+            Ok(outcome) if outcome.ok() => Ok(()),
+            Ok(outcome) => Err(outcome.output),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// A colocated repository without a usable jj.
+struct NoJj(String);
+
+impl JjSide for NoJj {
+    fn state(&self) -> Result<JjState, String> {
+        Err(self.0.clone())
+    }
+
+    fn snapshot(&self) -> Result<(), String> {
+        Err(self.0.clone())
+    }
+}
+
 impl Setup {
     /// Open the repository in `choice`'s backend and start watching it.
     fn open(&self, choice: Choice) -> Result<(Backend, Watcher), String> {
@@ -151,13 +210,25 @@ impl Setup {
             Choice::Git => {
                 let git = GitCli::discover(root).map_err(|e| format!("cannot open git: {e}"))?;
                 let watcher = event::spawn_git_watcher(self.tx.clone(), git.git_dir());
-                let app = git::app::App::new(
+                let mut app = git::app::App::new(
                     Arc::new(git),
                     self.tx.clone(),
                     self.git_keys.clone(),
                     self.theme.clone(),
                     self.scrolloff,
                 );
+                // Without jj on PATH the guard still holds; discards then
+                // fail, since nothing can snapshot first.
+                if self.repo.colocated() {
+                    let jj: Arc<dyn JjSide> = match JjCli::discover(root) {
+                        Ok(jj) => Arc::new(JjBeside(Arc::new(jj))),
+                        Err(e) => Arc::new(NoJj(e.to_string())),
+                    };
+                    app.colocated = Some(Colocated {
+                        policy: self.guard.clone(),
+                        jj,
+                    });
+                }
                 Ok((Backend::Git(app), watcher))
             }
         }

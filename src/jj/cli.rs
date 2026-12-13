@@ -617,6 +617,10 @@ impl Jj for JjCli {
         self.run(&["absorb"])
     }
 
+    fn snapshot_working_copy(&self) -> Result<Outcome, JjError> {
+        self.run(&["util", "snapshot"])
+    }
+
     fn undo(&self) -> Result<Outcome, JjError> {
         self.run(&["undo"])
     }

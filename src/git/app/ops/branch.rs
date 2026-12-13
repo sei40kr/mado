@@ -374,7 +374,7 @@ mod tests {
     fn menu_lines(app: &App) -> Vec<String> {
         let theme = crate::theme::Theme::default();
         let menu = app.transient.as_ref().expect("a menu is open");
-        let lines = menu.render_lines(&theme);
+        let lines = menu.render_lines(&theme, &|_| crate::ui::transient::Gate::Open(None));
         lines
             .iter()
             .map(|l| l.to_string().trim_end().into())

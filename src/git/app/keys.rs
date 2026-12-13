@@ -89,10 +89,17 @@ impl App {
                     self.input = Some(input.allow_empty());
                 }
                 // The menu stays open to show the variable's new value.
-                TransientResult::Variable { action, .. } => self.invoke_transient(action),
+                TransientResult::Variable { action, .. } => {
+                    if self.permit_action(&action) {
+                        self.invoke_transient(action);
+                    }
+                }
+                // A blocked action leaves the menu open.
                 TransientResult::Invoke(action) => {
-                    self.close_transient();
-                    self.invoke_transient(action);
+                    if self.permit_action(&action) {
+                        self.close_transient();
+                        self.invoke_transient(action);
+                    }
                 }
             }
             return;

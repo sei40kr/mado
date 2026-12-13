@@ -16,7 +16,7 @@ use crate::ui::command::Command;
 use crate::ui::input::InputState;
 use crate::ui::keymap::{KeyPress, Keymap, format_keys};
 use crate::ui::pane::Pane;
-use crate::ui::transient::OpenMenu;
+use crate::ui::transient::{Gate, OpenMenu};
 
 /// The prompt of the buffer-search input; the bottom bar names its mode
 /// SEARCH.
@@ -48,6 +48,8 @@ pub struct Screen<'a, V, A> {
     pub which_key: Vec<(String, String)>,
     pub input: Option<&'a InputState>,
     pub transient: Option<&'a dyn OpenMenu<A>>,
+    /// The policy gating the menu's actions; `None` opens them all.
+    pub gating: Option<Gating<'a, A>>,
     /// A y/n question replacing the status bar.
     pub confirm: Option<&'a str>,
     pub busy: Option<&'a str>,
@@ -55,6 +57,15 @@ pub struct Screen<'a, V, A> {
     /// The help overlay: its lines (see `help_lines`) and the scroll offset,
     /// which drawing clamps to the content.
     pub help: Option<(Vec<Line<'static>>, &'a mut usize)>,
+}
+
+/// A policy over which menu actions may run (the git guard).
+pub struct Gating<'a, A> {
+    /// Beside the menu's title: "guard strict".
+    pub badge: String,
+    /// The menu's first line: what a blocked action would break.
+    pub note: Line<'static>,
+    pub gate: &'a dyn Fn(&A) -> Gate,
 }
 
 /// Draw `s` into `area`, the screen below the top bar.
@@ -73,13 +84,18 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
         let lines = input.render_lines(s.theme, 10);
         draw_bottom_panel(f, s.theme, area, &input.prompt, lines);
     } else if let Some(transient) = s.transient {
-        draw_bottom_panel(
-            f,
-            s.theme,
-            area,
-            transient.title(),
-            transient.render_lines(s.theme),
-        );
+        let (title, lines) = match &s.gating {
+            None => (
+                transient.title().to_string(),
+                transient.render_lines(s.theme, &|_| Gate::Open(None)),
+            ),
+            Some(g) => {
+                let mut lines = vec![g.note.clone()];
+                lines.extend(transient.render_lines(s.theme, g.gate));
+                (format!("{} · {}", transient.title(), g.badge), lines)
+            }
+        };
+        draw_bottom_panel(f, s.theme, area, &title, lines);
     } else if !s.pending.is_empty() && !s.which_key.is_empty() {
         let lines = std::mem::take(&mut s.which_key)
             .into_iter()

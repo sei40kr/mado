@@ -1,0 +1,40 @@
+---
+source: src/git/guard.rs
+expression: "report(&policy(Level::Strict, &[Guarded::Commit]),\n\"~/.config/mado/config.toml\")"
+---
+git backend in a colocated jj repo · policy strict (~/.config/mado/config.toml)
+
+✓ allowed: touches nothing jj tracks
+                reading               status, diff, log, show, refs, process log
+                stage, unstage        the index is invisible to jj
+                fetch                 remote refs come in as remote bookmarks
+                push                  without --force: publishes what jj exported
+                tag create            imported as a jj tag
+                branch create         imported as a jj bookmark
+  commit        git commit            allowed by config
+
+◐ allowed, snapshot first: jj records the working copy, so jj undo brings it back
+                discard               hunk, file, untracked, reset worktree
+
+✗ blocked: moves HEAD, rewrites commits, or edits refs jj owns
+  checkout      git checkout          → jj new / jj edit
+  branch-rename git branch rename     → jj bookmark rename
+  branch-delete git branch delete     → jj bookmark delete
+  branch-reset  git branch reset      → jj bookmark set -r <rev>
+  rebase        git rebase            → jj rebase
+  merge         git merge             → jj new A B
+  pull          git pull              → jj git fetch, then jj rebase
+  cherry-pick   git cherry-pick       → jj duplicate
+  revert        git revert            → jj revert
+  reset         git reset             → jj restore / abandon / op restore
+  stash         git stash             → jj new (park the change)
+  force-push    git push --force      → jj git push
+  tag-delete    git tag delete        → jj tag delete
+  worktree      git worktree          → jj workspace
+  submodule     git submodule         → not supported by jj
+
+✗ all but reading, blocked: while @ or @- has conflicts (git tools misread them)
+
+Override in [git.colocated]:
+  guard = "strict"   # "strict" | "warn" (runs it, with a warning toast) | "off"
+  allow = ["commit"] # opt single operations back in, by the names above

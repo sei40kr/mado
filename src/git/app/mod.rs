@@ -16,6 +16,7 @@ pub mod build;
 pub mod command;
 mod draw;
 mod dwim;
+pub mod guard;
 mod keys;
 pub mod menu;
 mod ops;
@@ -217,6 +218,8 @@ pub struct App {
     pub should_quit: bool,
     /// `g t` asked the session to switch backends.
     pub switch_requested: bool,
+    /// The repository is colocated with jj: the guard holds.
+    pub colocated: Option<guard::Colocated>,
     /// What `g t` carried here, until the buffer it lands in is read.
     landing: Option<crate::app::Carry>,
     editor_request: Option<EditorRequest>,
@@ -262,6 +265,7 @@ impl App {
             search: SearchState::default(),
             should_quit: false,
             switch_requested: false,
+            colocated: None,
             landing: None,
             editor_request: None,
             clipboard_request: None,
@@ -357,6 +361,9 @@ impl App {
     /// Pure router, like `update`: an arm that grows a body gets extracted
     /// into a submodule method.
     fn dispatch(&mut self, cmd: Command) {
+        if !self.permit_command(&cmd) {
+            return;
+        }
         match cmd {
             Command::Shared(cmd) => self.shared(cmd),
             Command::Stage => self.stage_at_point(),

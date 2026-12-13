@@ -135,9 +135,13 @@ impl App {
         self.refresh_gen += 1;
         let generation = self.refresh_gen;
         let git = self.git.clone();
+        let jj = self.colocated.as_ref().map(|c| c.jj.clone());
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let result = git.snapshot().map_err(|e| e.to_string());
+            let mut result = git.snapshot().map_err(|e| e.to_string());
+            if let (Ok(snapshot), Some(jj)) = (&mut result, jj) {
+                snapshot.jj = jj.state().ok();
+            }
             let _ = tx.send(Event::SnapshotReady { generation, result }.into());
         });
     }
@@ -268,7 +272,8 @@ impl App {
         if generation == self.refresh_gen {
             match result {
                 Ok(snapshot) => {
-                    let root = build::build_status(&self.theme, &snapshot);
+                    let level = self.colocated.as_ref().map(|c| c.policy.level);
+                    let root = build::build_status(&self.theme, &snapshot, level);
                     if let Some(buf) = self
                         .buffers
                         .iter_mut()
