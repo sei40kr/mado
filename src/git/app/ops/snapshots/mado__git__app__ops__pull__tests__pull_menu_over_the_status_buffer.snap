@@ -1,0 +1,26 @@
+---
+source: src/git/app/ops/pull.rs
+expression: terminal.backend()
+---
+"Head:     main abc1234 second                                           "
+"Merge:    origin/main (ahead 1, behind 0)                               "
+"                                                                        "
+"Untracked files (1)                                                     "
+"notes.txt                                                               "
+"                                                                        "
+"Unstaged changes (1)                                                    "
+"modified   a.txt                                                        "
+"┌ Pull ────────────────────────────────────────────────────────────────┐"
+"│Arguments                                                             │"
+"│ -f  --ff-only                 Fast-forward only                      │"
+"│ -r  --rebase                  Rebase local commits                   │"
+"│ -F  --force                   Force                                  │"
+"│Pull into current branch from                                         │"
+"│ p   push-remote                                                      │"
+"│ u   upstream                                                         │"
+"│ e   elsewhere                                                        │"
+"│Configure                                                             │"
+"│ r   branch.main.rebase              [true|false|default:false]       │"
+"│ C   variables...                                                     │"
+"└──────────────────────────────────────────────────────────────────────┘"
+" mado:                                                                  "
