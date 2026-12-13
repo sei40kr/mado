@@ -63,10 +63,6 @@ impl App {
             Menu::Log => Box::new(TransientState::new(&log::LOG)),
             Menu::Submodule => Box::new(TransientState::new(&submodule::SUBMODULE)),
             Menu::Worktree => Box::new(TransientState::new(&worktree::WORKTREE)),
-            other => {
-                self.message = Some(format!("the {other:?} menu is not ported yet"));
-                return;
-            }
         };
         self.transient = Some(opened);
         self.menu = Some(menu);

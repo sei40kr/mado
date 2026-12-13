@@ -196,21 +196,15 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::answer;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    use crate::git::app::App;
     use crate::git::app::tests::{keys, settle, status_app};
     use crate::git::op::{BranchVar, List, Location, Name, Op, RemoteOp, RemoteVar, Variable};
 
     fn name(s: &str) -> Name {
         Name::parse(s).unwrap()
-    }
-
-    fn answer(app: &mut App, text: &str) {
-        app.input.as_mut().unwrap().state.text = text.into();
-        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     }
 
     #[test]

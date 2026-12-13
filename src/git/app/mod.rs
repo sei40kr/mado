@@ -580,12 +580,4 @@ pub(crate) mod tests {
         assert!(!reverse);
         assert!(patch.contains("+world"), "{patch}");
     }
-
-    #[test]
-    fn unbound_menus_say_so() {
-        let (mut app, _fake, _rx) = status_app();
-        keys(&mut app, "m");
-        assert!(app.transient.is_none());
-        assert!(app.message.unwrap().contains("not ported"));
-    }
 }

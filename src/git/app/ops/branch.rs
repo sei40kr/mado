@@ -346,9 +346,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::answer;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use crate::git::app::App;
     use crate::git::app::tests::{keys, settle, status_app};
@@ -367,11 +367,6 @@ mod tests {
     }
 
     /// Answer the open prompt with `text`.
-    fn answer(app: &mut App, text: &str) {
-        app.input.as_mut().unwrap().state.text = text.into();
-        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    }
-
     fn prompt(app: &App) -> &str {
         &app.input.as_ref().expect("a prompt is open").state.prompt
     }
