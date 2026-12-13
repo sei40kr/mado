@@ -14,7 +14,7 @@ impl App {
             RebaseKind::WithDescendants => format!("{rev} and descendants"),
             RebaseKind::Branch => format!("branch of {rev}"),
         };
-        let candidates = rev_candidates(self.snapshot.as_ref())
+        let candidates: Vec<String> = rev_candidates(self.snapshot.as_ref())
             .iter()
             .map(ToString::to_string)
             .collect();

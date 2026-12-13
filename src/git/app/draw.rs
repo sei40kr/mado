@@ -3,7 +3,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use crate::ui::render::{self, Pill, Screen, help_lines};
+use crate::ui::render::{self, MenuExtras, Pill, Screen, help_lines};
 
 use super::menu::TransientAction;
 use super::{App, BufferKind, guard};
@@ -50,7 +50,10 @@ impl App {
                 which_key,
                 input: self.input.as_ref().map(|i| &i.state),
                 transient: self.transient.as_deref(),
+                behind: self.behind.as_deref().or(self.transient.as_deref()),
                 gating: guard::gating(colocated, &gate),
+                extras: MenuExtras::default(),
+                hints: Vec::new(),
                 confirm: self.confirm.as_ref().map(|c| c.prompt.as_str()),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),

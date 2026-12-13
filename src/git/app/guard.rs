@@ -287,6 +287,7 @@ mod tests {
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
     use crate::git::app::tests::{goto, keys, recv, status_app};
@@ -335,7 +336,11 @@ mod tests {
     }
 
     fn render(app: &mut App) -> TestBackend {
-        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        render_at(app, 80, 30)
+    }
+
+    fn render_at(app: &mut App, width: u16, height: u16) -> TestBackend {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|f| app.draw(f, f.area())).unwrap();
         terminal.backend().clone()
     }
@@ -350,6 +355,19 @@ mod tests {
             Some("2 of 10 actions available here")
         );
         insta::assert_snapshot!(render(&mut app));
+    }
+
+    #[test]
+    fn the_branch_menu_scrolls_on_a_24_row_terminal() {
+        let (mut app, _fake, _rx) = status_app();
+        colocated(&mut app, Level::Strict, Arc::default());
+        keys(&mut app, "b");
+        let top = render_at(&mut app, 80, 23);
+        for _ in 0..20 {
+            app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        assert!(app.transient.is_some(), "scrolling keeps the menu open");
+        insta::assert_snapshot!(format!("{top}\n{}", render_at(&mut app, 80, 23)));
     }
 
     #[test]

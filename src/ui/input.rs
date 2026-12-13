@@ -7,13 +7,14 @@
 //! - strict picker: like the picker, but only a listed candidate can be
 //!   submitted — RET with zero matches does nothing.
 
+use std::collections::HashMap;
+
 use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
-use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::theme::Theme;
 use crate::ui::keymap::KeyPress;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,51 @@ pub enum InputMode {
     StrictPicker,
 }
 
+/// One thing a picker offers.
+#[derive(Debug, Clone, Default)]
+pub struct Candidate {
+    /// What the text matches against and RET submits.
+    pub value: String,
+    /// The heading it sits under ("Local", "Remote"); candidates of one
+    /// group are listed together, in the order the groups first appear.
+    pub group: Option<String>,
+    /// Columns after the value: the commit, an upstream, a description.
+    pub meta: Line<'static>,
+    /// Right-aligned: a date.
+    pub date: String,
+    /// Shown beside the list when the screen is wide enough.
+    pub preview: Vec<Line<'static>>,
+    /// Listed first whatever the text ("At point"), and not counted.
+    pub pinned: bool,
+}
+
+impl Candidate {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<String> for Candidate {
+    fn from(value: String) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<&str> for Candidate {
+    fn from(value: &str) -> Self {
+        Self::new(value)
+    }
+}
+
+impl PartialEq<&str> for Candidate {
+    fn eq(&self, other: &&str) -> bool {
+        self.value == *other
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct InputState {
     pub prompt: String,
@@ -41,10 +87,25 @@ pub struct InputState {
     /// Cursor as a char index into `text`.
     pub cursor: usize,
     /// Ignored in `Plain` mode; may be empty in `Picker` mode.
-    pub candidates: Vec<String>,
-    /// Selection index into `filtered()`.
+    pub candidates: Vec<Candidate>,
+    /// Selection index into `shown()`.
     pub selected: usize,
     pub mode: InputMode,
+    /// Where in a flow the input sits ("Branch", "new branch"), the
+    /// sheet's title before the prompt.
+    pub crumbs: Vec<String>,
+    /// Shown dimmed while the text is empty: an example.
+    pub placeholder: Option<String>,
+    /// The verdict on the text, under the input: `Ok` notes what will
+    /// happen, `Err` what is wrong, and keeps RET from submitting.
+    pub check: Option<Result<String, String>>,
+    /// The command the text would run.
+    pub preview: Option<String>,
+    /// For a picker: what RET does with text that matches nothing.
+    pub fallback: Option<String>,
+    /// Earlier answers to this prompt, oldest first, for M-p / M-n.
+    pub history: Option<Vec<String>>,
+    history_pos: Option<usize>,
 }
 
 impl InputState {
@@ -56,18 +117,31 @@ impl InputState {
             candidates: Vec::new(),
             selected: 0,
             mode: InputMode::Plain,
+            crumbs: Vec::new(),
+            placeholder: None,
+            check: None,
+            preview: None,
+            fallback: None,
+            history: None,
+            history_pos: None,
         }
     }
 
-    pub fn picker(prompt: impl Into<String>, candidates: Vec<String>) -> Self {
+    pub fn picker(
+        prompt: impl Into<String>,
+        candidates: impl IntoIterator<Item = impl Into<Candidate>>,
+    ) -> Self {
         Self {
-            candidates,
+            candidates: candidates.into_iter().map(Into::into).collect(),
             mode: InputMode::Picker,
             ..Self::plain(prompt)
         }
     }
 
-    pub fn strict_picker(prompt: impl Into<String>, candidates: Vec<String>) -> Self {
+    pub fn strict_picker(
+        prompt: impl Into<String>,
+        candidates: impl IntoIterator<Item = impl Into<Candidate>>,
+    ) -> Self {
         Self {
             mode: InputMode::StrictPicker,
             ..Self::picker(prompt, candidates)
@@ -85,43 +159,82 @@ impl InputState {
         self.mode != InputMode::Plain
     }
 
-    /// Candidates fuzzy-matching the current text, best score first (ties
-    /// keep the original candidate order).
+    /// The values of `shown()`, in order.
     pub fn filtered(&self) -> Vec<&str> {
-        self.matches().into_iter().map(|(c, _)| c).collect()
+        self.shown()
+            .into_iter()
+            .map(|(c, _)| c.value.as_str())
+            .collect()
     }
 
-    /// Like `filtered`, but each candidate carries the char indices matched
-    /// by the current text, for highlighting.
-    fn matches(&self) -> Vec<(&str, Vec<usize>)> {
-        // Empty input: everything matches, in the original order.
-        if self.text.is_empty() {
-            return self
-                .candidates
-                .iter()
-                .map(|c| (c.as_str(), Vec::new()))
-                .collect();
-        }
+    /// What the picker lists for the current text, in order, each with the
+    /// char indices of its value the text matched: pinned candidates
+    /// first, then the matches, group by group in the order the groups
+    /// first appear, best score first within a group (ties keep the
+    /// candidates' order).
+    pub fn shown(&self) -> Vec<(&Candidate, Vec<usize>)> {
         let matcher = SkimMatcherV2::default().ignore_case();
-        let mut scored: Vec<(i64, &str, Vec<usize>)> = self
+        let score = |c: &Candidate| {
+            if self.text.is_empty() {
+                Some((0, Vec::new()))
+            } else {
+                matcher.fuzzy_indices(&c.value, &self.text)
+            }
+        };
+        let mut groups: Vec<Option<&str>> = Vec::new();
+        for c in &self.candidates {
+            if !groups.contains(&c.group.as_deref()) {
+                groups.push(c.group.as_deref());
+            }
+        }
+        let mut shown: Vec<(bool, usize, i64, &Candidate, Vec<usize>)> = self
             .candidates
             .iter()
             .filter_map(|c| {
-                matcher
-                    .fuzzy_indices(c, &self.text)
-                    .map(|(score, indices)| (score, c.as_str(), indices))
+                let (s, ix) = match score(c) {
+                    Some(m) => m,
+                    None if c.pinned => (0, Vec::new()),
+                    None => return None,
+                };
+                let g = groups
+                    .iter()
+                    .position(|g| *g == c.group.as_deref())
+                    .unwrap_or(0);
+                Some((!c.pinned, g, -s, c, ix))
             })
             .collect();
-        scored.sort_by_key(|s| std::cmp::Reverse(s.0));
-        scored.into_iter().map(|(_, c, ix)| (c, ix)).collect()
+        shown.sort_by_key(|(unpinned, g, s, ..)| (*unpinned, *g, *s));
+        shown.into_iter().map(|(.., c, ix)| (c, ix)).collect()
+    }
+
+    /// Matches and candidates, neither counting the pinned ones.
+    pub fn counts(&self) -> (usize, usize) {
+        let pinned = self.candidates.iter().filter(|c| c.pinned).count();
+        let shown = self.shown().iter().filter(|(c, _)| !c.pinned).count();
+        (shown, self.candidates.len() - pinned)
+    }
+
+    /// Where the selection goes after an edit: the best match once there
+    /// is text, else the first row (what is at point).
+    fn reset_selection(&mut self) {
+        let shown = self.shown();
+        self.selected = if self.text.is_empty() {
+            0
+        } else {
+            shown.iter().position(|(c, _)| !c.pinned).unwrap_or(0)
+        };
     }
 
     pub fn on_key(&mut self, kp: &KeyPress) -> InputResult {
         let ctrl = kp.mods.contains(KeyModifiers::CONTROL);
+        let alt = kp.mods.contains(KeyModifiers::ALT);
         match kp.code {
             KeyCode::Esc => return InputResult::Cancel,
             KeyCode::Char('g') if ctrl => return InputResult::Cancel,
             KeyCode::Enter => {
+                if matches!(self.check, Some(Err(_))) {
+                    return InputResult::Consumed;
+                }
                 let value = if self.is_picker() {
                     let filtered = self.filtered();
                     match filtered.get(self.selected.min(filtered.len().saturating_sub(1))) {
@@ -141,6 +254,8 @@ impl InputState {
             KeyCode::Down => self.move_selection(1),
             KeyCode::Char('p') if ctrl => self.move_selection(-1),
             KeyCode::Char('n') if ctrl => self.move_selection(1),
+            KeyCode::Char('p') if alt => self.recall(-1),
+            KeyCode::Char('n') if alt => self.recall(1),
             KeyCode::Tab => {
                 // Complete the input to the selected candidate.
                 if let Some(sel) = self.filtered().get(self.selected) {
@@ -151,24 +266,24 @@ impl InputState {
             KeyCode::Char('u') if ctrl => {
                 self.text.clear();
                 self.cursor = 0;
-                self.selected = 0;
+                self.reset_selection();
             }
-            KeyCode::Char(c) if !ctrl && !kp.mods.contains(KeyModifiers::ALT) => {
+            KeyCode::Char(c) if !ctrl && !alt => {
                 let at = byte_index(&self.text, self.cursor);
                 self.text.insert(at, c);
                 self.cursor += 1;
-                self.selected = 0;
+                self.reset_selection();
             }
             KeyCode::Backspace if self.cursor > 0 => {
                 let at = byte_index(&self.text, self.cursor - 1);
                 self.text.remove(at);
                 self.cursor -= 1;
-                self.selected = 0;
+                self.reset_selection();
             }
             KeyCode::Delete if self.cursor < self.text.chars().count() => {
                 let at = byte_index(&self.text, self.cursor);
                 self.text.remove(at);
-                self.selected = 0;
+                self.reset_selection();
             }
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Right => self.cursor = (self.cursor + 1).min(self.text.chars().count()),
@@ -191,80 +306,60 @@ impl InputState {
             .min(len - 1);
     }
 
-    /// Lines for the bottom panel: candidate list (picker only), then the
-    /// input line with a block cursor.
-    pub fn render_lines(&self, t: &Theme, max_candidates: usize) -> Vec<Line<'static>> {
-        let mut out = Vec::new();
-        // Filtered / total candidate counts, appended to the input line.
-        let mut counts = None;
-        if self.is_picker() {
-            let matches = self.matches();
-            counts = Some((matches.len(), self.candidates.len()));
-            let selected = self.selected.min(matches.len().saturating_sub(1));
-            // Keep the selection in view within the candidate window.
-            let start = selected.saturating_sub(max_candidates.saturating_sub(1));
-            for (i, (cand, indices)) in matches.iter().enumerate().skip(start).take(max_candidates)
-            {
-                let base = if i == selected {
-                    Style::new()
-                        .bg(t.picker_selected_bg)
-                        .fg(t.picker_selected_fg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::new()
-                };
-                let marker = if i == selected { "▸ " } else { "  " };
-                let mut spans = vec![Span::styled(marker.to_string(), base.fg(t.picker_marker))];
-                spans.extend(highlight_spans(cand, indices, base, t.picker_match));
-                out.push(Line::from(spans));
-            }
-            if matches.is_empty() {
-                let hint = if self.mode == InputMode::StrictPicker {
-                    "  (no match)"
-                } else {
-                    "  (no match — RET uses the typed text)"
-                };
-                out.push(Line::from(Span::styled(
-                    hint.to_string(),
-                    Style::new().dim(),
-                )));
-            }
+    /// M-p (`-1`, older) / M-n (`1`, newer): replace the text with an
+    /// earlier answer; past the newest the text empties.
+    fn recall(&mut self, delta: isize) {
+        let Some(history) = self.history.as_ref().filter(|h| !h.is_empty()) else {
+            return;
+        };
+        let pos = match (self.history_pos, delta < 0) {
+            (None, true) => Some(history.len() - 1),
+            (None, false) => None,
+            (Some(p), true) => Some(p.saturating_sub(1)),
+            (Some(p), false) => (p + 1 < history.len()).then_some(p + 1),
+        };
+        self.text = pos.map(|p| history[p].clone()).unwrap_or_default();
+        self.cursor = self.text.chars().count();
+        self.history_pos = pos;
+    }
+}
+
+/// Answers given to each plain prompt this session, for M-p / M-n. Kept in
+/// memory only: mado persists no state.
+#[derive(Debug, Default)]
+pub struct History(HashMap<String, Vec<String>>);
+
+impl History {
+    /// Hand an open plain input its prompt's answers, once.
+    pub fn attach(&self, state: &mut InputState) {
+        if state.mode == InputMode::Plain && state.history.is_none() {
+            state.history = Some(self.0.get(&state.prompt).cloned().unwrap_or_default());
         }
-        // Input line with a visible cursor cell.
-        let chars: Vec<char> = self.text.chars().collect();
-        let before: String = chars[..self.cursor].iter().collect();
-        let at: String = chars
-            .get(self.cursor)
-            .map(|c| c.to_string())
-            .unwrap_or_else(|| " ".to_string());
-        let after: String = chars[(self.cursor + 1).min(chars.len())..].iter().collect();
-        let mut spans = vec![
-            Span::styled("> ".to_string(), Style::new().fg(t.input_prompt).bold()),
-            Span::raw(before),
-            Span::styled(at, Style::new().add_modifier(Modifier::REVERSED)),
-            Span::raw(after),
-        ];
-        if let Some((shown, total)) = counts {
-            spans.push(Span::styled(
-                format!("  {shown}/{total}"),
-                Style::new().fg(t.picker_count),
-            ));
+    }
+
+    /// Remember `value` as the newest answer to `state`'s prompt.
+    pub fn record(&mut self, state: &InputState, value: &str) {
+        if state.mode != InputMode::Plain || value.is_empty() {
+            return;
         }
-        out.push(Line::from(spans));
-        out
+        let answers = self.0.entry(state.prompt.clone()).or_default();
+        answers.retain(|a| a != value);
+        answers.push(value.to_string());
     }
 }
 
 /// Split `text` into spans, styling the chars at `indices` (ascending char
-/// positions) with `match_fg` layered over `base`. Consecutive chars with
-/// the same styling are grouped into one span.
-fn highlight_spans(
+/// positions) with `match_fg`, bold and underlined, layered over `base`.
+/// Consecutive chars with the same styling are grouped into one span.
+pub fn highlight_spans(
     text: &str,
     indices: &[usize],
     base: Style,
-    match_fg: ratatui::style::Color,
+    match_fg: Color,
 ) -> Vec<Span<'static>> {
-    let matched_style = base.fg(match_fg).add_modifier(Modifier::BOLD);
+    let matched_style = base
+        .fg(match_fg)
+        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
     let mut spans = Vec::new();
     let mut buf = String::new();
     let mut buf_matched = false;
@@ -301,6 +396,10 @@ type OnSubmit<A> = Box<dyn FnOnce(&mut A, String)>;
 type OnChange<A> = Box<dyn FnMut(&mut A, &str)>;
 /// Runs when the user aborts with ESC / C-g.
 type OnCancel<A> = Box<dyn FnOnce(&mut A)>;
+/// Judges the text on every edit (see `InputState::check`).
+type Check = Box<dyn Fn(&str) -> Option<Result<String, String>>>;
+/// The command the text would run (see `InputState::preview`).
+type Preview = Box<dyn Fn(&str) -> Option<String>>;
 
 /// The open minibuffer input, plus what to do with its result. The widget
 /// (`state`) is app-agnostic; the callbacks close over the pending operation
@@ -312,6 +411,8 @@ pub struct Input<A> {
     on_submit: OnSubmit<A>,
     on_change: Option<OnChange<A>>,
     on_cancel: Option<OnCancel<A>>,
+    check: Option<Check>,
+    preview: Option<Preview>,
     /// When false (the default), an empty submission is rejected with a
     /// message instead of firing `on_submit`.
     allow_empty: bool,
@@ -330,7 +431,7 @@ impl<A> Input<A> {
     /// typed text when nothing matches).
     pub fn picker(
         prompt: impl Into<String>,
-        candidates: Vec<String>,
+        candidates: impl IntoIterator<Item = impl Into<Candidate>>,
         on_submit: impl FnOnce(&mut A, String) + 'static,
     ) -> Self {
         Self::new(InputState::picker(prompt, candidates), on_submit)
@@ -339,7 +440,7 @@ impl<A> Input<A> {
     /// A picker over a closed set: only a listed candidate submits.
     pub fn strict_picker(
         prompt: impl Into<String>,
-        candidates: Vec<String>,
+        candidates: impl IntoIterator<Item = impl Into<Candidate>>,
         on_submit: impl FnOnce(&mut A, String) + 'static,
     ) -> Self {
         Self::new(InputState::strict_picker(prompt, candidates), on_submit)
@@ -348,7 +449,50 @@ impl<A> Input<A> {
     /// Prefill the text, cursor at the end.
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         self.state = self.state.with_text(text);
+        self.refresh();
         self
+    }
+
+    /// Name the flow the input belongs to (see `InputState::crumbs`).
+    pub fn crumbs(mut self, crumbs: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.state.crumbs = crumbs.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// An example shown while the text is empty.
+    pub fn placeholder(mut self, example: impl Into<String>) -> Self {
+        self.state.placeholder = Some(example.into());
+        self
+    }
+
+    /// For a picker: what RET does with text that matches nothing.
+    pub fn fallback(mut self, note: impl Into<String>) -> Self {
+        self.state.fallback = Some(note.into());
+        self
+    }
+
+    /// Judge the text on every edit; an `Err` keeps RET from submitting.
+    pub fn check(mut self, f: impl Fn(&str) -> Option<Result<String, String>> + 'static) -> Self {
+        self.check = Some(Box::new(f));
+        self.refresh();
+        self
+    }
+
+    /// Show the command the text would run.
+    pub fn preview(mut self, f: impl Fn(&str) -> Option<String> + 'static) -> Self {
+        self.preview = Some(Box::new(f));
+        self.refresh();
+        self
+    }
+
+    /// Re-judge the text and its command.
+    fn refresh(&mut self) {
+        if let Some(check) = &self.check {
+            self.state.check = check(&self.state.text);
+        }
+        if let Some(preview) = &self.preview {
+            self.state.preview = preview(&self.state.text);
+        }
     }
 
     fn new(state: InputState, on_submit: impl FnOnce(&mut A, String) + 'static) -> Self {
@@ -357,6 +501,8 @@ impl<A> Input<A> {
             on_submit: Box::new(on_submit),
             on_change: None,
             on_cancel: None,
+            check: None,
+            preview: None,
             allow_empty: false,
         }
     }
@@ -379,8 +525,9 @@ impl<A> Input<A> {
         self
     }
 
-    /// Feed the live text to `on_change`, if any.
+    /// Feed the live text to `on_change`, if any, and re-judge it.
     pub fn changed(&mut self, app: &mut A) {
+        self.refresh();
         if let Some(on_change) = self.on_change.as_mut() {
             let text = self.state.text.clone();
             on_change(app, &text);
@@ -452,12 +599,7 @@ mod tests {
     fn picker_filters_and_submits_selection() {
         let mut st = InputState::picker(
             "Destination",
-            vec![
-                "main".into(),
-                "develop".into(),
-                "feature/a".into(),
-                "feature/b".into(),
-            ],
+            vec!["main", "develop", "feature/a", "feature/b"],
         );
         type_str(&mut st, "feat");
         assert_eq!(st.filtered(), vec!["feature/a", "feature/b"]);
@@ -470,7 +612,7 @@ mod tests {
 
     #[test]
     fn picker_falls_back_to_typed_text_when_no_match() {
-        let mut st = InputState::picker("Destination", vec!["main".into()]);
+        let mut st = InputState::picker("Destination", vec!["main"]);
         type_str(&mut st, "abc123..@");
         assert_eq!(
             st.on_key(&key(KeyCode::Enter)),
@@ -480,10 +622,7 @@ mod tests {
 
     #[test]
     fn picker_matches_fuzzy_subsequences() {
-        let mut st = InputState::picker(
-            "Checkout",
-            vec!["feature/a".into(), "feature/b".into(), "main".into()],
-        );
+        let mut st = InputState::picker("Checkout", vec!["feature/a", "feature/b", "main"]);
         type_str(&mut st, "fb");
         assert_eq!(st.filtered(), vec!["feature/b"]);
     }
@@ -492,10 +631,7 @@ mod tests {
     fn picker_ranks_better_matches_first() {
         let st = InputState {
             text: "ma".into(),
-            ..InputState::picker(
-                "Checkout",
-                vec!["dev-map".into(), "main".into(), "master".into()],
-            )
+            ..InputState::picker("Checkout", vec!["dev-map", "main", "master"])
         };
         // Prefix matches outrank a late match; ties keep candidate order.
         assert_eq!(st.filtered(), vec!["main", "master", "dev-map"]);
@@ -505,20 +641,20 @@ mod tests {
     fn picker_match_is_case_insensitive_and_multibyte_safe() {
         let st = InputState {
             text: "FEAT".into(),
-            ..InputState::picker("Checkout", vec!["feature/a".into(), "main".into()])
+            ..InputState::picker("Checkout", vec!["feature/a", "main"])
         };
         assert_eq!(st.filtered(), vec!["feature/a"]);
         let st = InputState {
             text: "本語".into(),
-            ..InputState::picker("Checkout", vec!["日本語".into()])
+            ..InputState::picker("Checkout", vec!["日本語"])
         };
         // Highlight indices are char positions, multibyte-safe.
-        assert_eq!(st.matches()[0].1, vec![1, 2]);
+        assert_eq!(st.shown()[0].1, vec![1, 2]);
     }
 
     #[test]
     fn picker_with_no_candidates_submits_typed_text() {
-        let mut st = InputState::picker("Checkout", Vec::new());
+        let mut st = InputState::picker("Checkout", Vec::<String>::new());
         assert!(st.is_picker());
         type_str(&mut st, "v1.2.3");
         assert_eq!(
@@ -529,7 +665,7 @@ mod tests {
 
     #[test]
     fn strict_picker_submits_only_candidates() {
-        let mut st = InputState::strict_picker("Delete branch", vec!["main".into()]);
+        let mut st = InputState::strict_picker("Delete branch", vec!["main"]);
         type_str(&mut st, "nope");
         assert_eq!(st.on_key(&key(KeyCode::Enter)), InputResult::Consumed);
         st.on_key(&ctrl('u'));
@@ -551,21 +687,75 @@ mod tests {
     fn picker_input_line_shows_filtered_and_total_counts() {
         let mut st = InputState::picker(
             "Checkout",
-            vec![
-                "main".into(),
-                "develop".into(),
-                "feature/a".into(),
-                "feature/b".into(),
-            ],
+            vec!["main", "develop", "feature/a", "feature/b"],
         );
         type_str(&mut st, "feat");
-        let lines = st.render_lines(&Theme::default(), 10);
-        assert!(lines.last().unwrap().to_string().ends_with("2/4"));
+        assert_eq!(st.counts(), (2, 4));
+    }
+
+    #[test]
+    fn pinned_candidates_lead_and_groups_stay_together() {
+        let group = |value: &str, group: &str| Candidate {
+            group: Some(group.into()),
+            ..Candidate::new(value)
+        };
+        let mut st = InputState::picker(
+            "Checkout",
+            vec![
+                Candidate {
+                    pinned: true,
+                    ..Candidate::new("4e5d6f7")
+                },
+                group("feat/picker", "Local"),
+                group("origin/feat/picker", "Remote"),
+                group("main", "Local"),
+            ],
+        );
+        assert_eq!(st.selected, 0);
+        assert_eq!(
+            st.filtered(),
+            vec!["4e5d6f7", "feat/picker", "main", "origin/feat/picker"]
+        );
+        type_str(&mut st, "fepi");
+        // At point stays though it does not match, and the selection skips
+        // it to the best match.
+        assert_eq!(
+            st.filtered(),
+            vec!["4e5d6f7", "feat/picker", "origin/feat/picker"]
+        );
+        assert_eq!(st.selected, 1);
+        assert_eq!(st.counts(), (2, 3));
+    }
+
+    #[test]
+    fn a_failed_check_keeps_enter_from_submitting() {
+        let mut st = InputState::plain("Name");
+        st.check = Some(Err("bad".into()));
+        assert_eq!(st.on_key(&key(KeyCode::Enter)), InputResult::Consumed);
+    }
+
+    #[test]
+    fn alt_p_and_alt_n_walk_the_prompt_history() {
+        let alt = |c| KeyPress::new(KeyCode::Char(c), KeyModifiers::ALT);
+        let mut history = History::default();
+        let mut st = InputState::plain("Name");
+        history.record(&st, "one");
+        history.record(&st, "two");
+        history.record(&st, "one");
+        history.attach(&mut st);
+        st.on_key(&alt('p'));
+        assert_eq!(st.text, "one");
+        st.on_key(&alt('p'));
+        assert_eq!(st.text, "two");
+        st.on_key(&alt('n'));
+        assert_eq!(st.text, "one");
+        st.on_key(&alt('n'));
+        assert_eq!(st.text, "");
     }
 
     #[test]
     fn tab_completes_to_selection_and_ctrl_u_clears() {
-        let mut st = InputState::picker("Destination", vec!["main".into(), "master".into()]);
+        let mut st = InputState::picker("Destination", vec!["main", "master"]);
         type_str(&mut st, "mas");
         st.on_key(&key(KeyCode::Tab));
         assert_eq!(st.text, "master");

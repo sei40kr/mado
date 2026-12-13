@@ -65,6 +65,24 @@ impl<V> Pane<V> {
             .unwrap_or_default()
     }
 
+    /// The status bar's breadcrumbs: the crumb of each section enclosing
+    /// point, outermost first.
+    pub fn crumbs(&self) -> Vec<String> {
+        let Some(cur) = self.current() else {
+            return Vec::new();
+        };
+        let mut node = &self.root;
+        let mut out = Vec::new();
+        for &i in &cur.path {
+            let Some(child) = node.children.get(i) else {
+                break;
+            };
+            node = child;
+            out.extend(node.crumb.clone());
+        }
+        out
+    }
+
     /// Put the cursor on the first section heading whose value satisfies
     /// `pred`; false (cursor unmoved) when none does.
     pub fn seek(&mut self, pred: impl Fn(&V) -> bool) -> bool {

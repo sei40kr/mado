@@ -39,6 +39,11 @@ pub struct Section<V> {
     /// margin: author + date). Placed flush to the buffer's right edge at
     /// render time, since layout needs the viewport width.
     pub margin: Option<Line<'static>>,
+    /// Draw ▾/▸ after the heading's indentation while it can fold.
+    pub fold_marker: bool,
+    /// This section's name in the status bar's breadcrumbs ("Unstaged",
+    /// "render.rs", "hunk 1"); `None` leaves it out.
+    pub crumb: Option<String>,
 }
 
 impl<V: Default> Section<V> {
@@ -54,6 +59,8 @@ impl<V: Default> Section<V> {
             compact: false,
             body_fill: None,
             margin: None,
+            fold_marker: false,
+            crumb: None,
         }
     }
 }
@@ -71,6 +78,8 @@ impl<V> Section<V> {
             compact: false,
             body_fill: None,
             margin: None,
+            fold_marker: false,
+            crumb: None,
         }
     }
 
@@ -149,6 +158,15 @@ pub struct FlatLine {
     /// When set, extend this line's background across the full pane width in
     /// this color (the log header bar).
     pub fill_bg: Option<Color>,
+    /// On a heading that shows a fold marker: whether it is collapsed.
+    pub fold: Option<bool>,
+}
+
+impl FlatLine {
+    /// A blank line between sections, which belongs to none of them.
+    pub fn is_spacer(&self) -> bool {
+        !self.is_heading && self.body_idx.is_none() && self.line.spans.is_empty()
+    }
 }
 
 pub fn flatten<V>(root: &Section<V>) -> Vec<FlatLine> {
@@ -163,6 +181,7 @@ pub fn flatten<V>(root: &Section<V>) -> Vec<FlatLine> {
             line: l.clone(),
             margin: None,
             fill_bg: root.body_fill,
+            fold: None,
         });
     }
     if !root.body.is_empty() && !root.children.is_empty() && !root.compact {
@@ -186,6 +205,7 @@ fn flatten_into<V>(s: &Section<V>, path: Vec<usize>, out: &mut Vec<FlatLine>) {
         line: s.heading.clone(),
         margin: s.margin.clone(),
         fill_bg: None,
+        fold: (s.fold_marker && s.is_foldable()).then_some(s.collapsed),
     });
     if s.collapsed {
         for l in &s.folded_body {
@@ -205,6 +225,7 @@ fn flatten_into<V>(s: &Section<V>, path: Vec<usize>, out: &mut Vec<FlatLine>) {
             line: l.clone(),
             margin: None,
             fill_bg: None,
+            fold: None,
         });
     }
     for (i, child) in s.children.iter().enumerate() {
@@ -223,6 +244,7 @@ fn spacer(path: Vec<usize>, id: SectionId) -> FlatLine {
         line: Rc::default(),
         margin: None,
         fill_bg: None,
+        fold: None,
     }
 }
 

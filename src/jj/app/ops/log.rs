@@ -32,7 +32,7 @@ impl App {
     }
 
     fn prompt_log_revset(&mut self, limit: Option<NonZeroUsize>) {
-        let candidates = rev_candidates(self.snapshot.as_ref())
+        let candidates: Vec<String> = rev_candidates(self.snapshot.as_ref())
             .iter()
             .map(ToString::to_string)
             .collect();

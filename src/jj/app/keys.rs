@@ -15,6 +15,16 @@ impl App {
         if ev.kind != KeyEventKind::Press {
             return;
         }
+        self.route_key(ev);
+        // The menu an action came from stays in view while its prompts
+        // are open, and a prompt recalls its earlier answers.
+        match self.input.as_mut() {
+            Some(input) => self.history.attach(&mut input.state),
+            None => self.behind = None,
+        }
+    }
+
+    fn route_key(&mut self, ev: KeyEvent) {
         let kp = normalize(&ev);
         self.message = None;
 
@@ -36,6 +46,7 @@ impl App {
                     self.message = Some("aborted".into());
                 }
                 InputResult::Submit(value) => {
+                    self.history.record(&input.state, &value);
                     if let Err(e) = input.submit(self, value) {
                         self.message = Some(e.into());
                     }
@@ -83,7 +94,7 @@ impl App {
                         }
                     };
                     let input = if picker {
-                        let candidates = rev_candidates(self.snapshot.as_ref())
+                        let candidates: Vec<String> = rev_candidates(self.snapshot.as_ref())
                             .iter()
                             .map(ToString::to_string)
                             .collect();
@@ -96,7 +107,7 @@ impl App {
                 // jj's menus have no variable items.
                 TransientResult::Variable { .. } => {}
                 TransientResult::Invoke(action) => {
-                    self.transient = None;
+                    self.behind = self.transient.take();
                     self.invoke_transient(action);
                 }
             }

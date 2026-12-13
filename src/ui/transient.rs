@@ -11,8 +11,11 @@ use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::theme::Theme;
 use crate::ui::keymap::KeyPress;
+use crate::ui::render::SheetGroup;
 
 pub enum Item<S: 'static, A: 'static> {
     Switch {
@@ -139,10 +142,14 @@ pub trait OpenMenu<A> {
     /// Answer a `Prompt` for the `Arg` with `key`. `Err` is a message for
     /// the user; the previous value stays.
     fn set_value(&mut self, key: &str, text: &str) -> Result<(), String>;
-    /// Lines for the bottom panel, each action beside its `gate`.
-    fn render_lines(&self, t: &Theme, gate: &dyn Fn(&A) -> Gate) -> Vec<Line<'static>>;
+    /// The menu's groups for the bottom sheet, each action beside its
+    /// `gate`.
+    fn render_groups(&self, t: &Theme, gate: &dyn Fn(&A) -> Gate) -> Vec<SheetGroup>;
     /// What each action item would run with the current choices.
     fn actions(&self) -> Vec<A>;
+    /// Lines the sheet is scrolled down by (↓/↑, PgDn/PgUp), for a menu
+    /// taller than the screen.
+    fn scroll(&self) -> usize;
 }
 
 /// A currently-open transient: the definition, the choices made so far and
@@ -151,6 +158,7 @@ pub struct TransientState<S: 'static, A: 'static> {
     def: &'static MenuDef<S, A>,
     pub choices: S,
     pending: String,
+    scroll: usize,
 }
 
 impl<S: Default + 'static, A: 'static> TransientState<S, A> {
@@ -166,6 +174,7 @@ impl<S: 'static, A: 'static> TransientState<S, A> {
             def,
             choices,
             pending: String::new(),
+            scroll: 0,
         }
     }
 
@@ -199,8 +208,23 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
             self.pending.clear();
             return TransientResult::Consumed;
         }
+        // No sheet has more lines than its items and two per group.
+        let most = self.items().count() + 2 * self.def.groups.len();
+        let scroll = |by: isize| (self.scroll.saturating_add_signed(by)).min(most);
+        match kp.code {
+            KeyCode::Down => self.scroll = scroll(1),
+            KeyCode::Up => self.scroll = scroll(-1),
+            KeyCode::PageDown => self.scroll = scroll(10),
+            KeyCode::PageUp => self.scroll = scroll(-10),
+            _ => {}
+        }
         let KeyCode::Char(c) = kp.code else {
-            return TransientResult::Unbound;
+            return match kp.code {
+                KeyCode::Down | KeyCode::Up | KeyCode::PageDown | KeyCode::PageUp => {
+                    TransientResult::Consumed
+                }
+                _ => TransientResult::Unbound,
+            };
         };
         self.pending.push(c);
 
@@ -253,6 +277,10 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
         }
     }
 
+    fn scroll(&self) -> usize {
+        self.scroll
+    }
+
     fn actions(&self) -> Vec<A> {
         self.items()
             .filter_map(|item| match item {
@@ -262,7 +290,11 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
             .collect()
     }
 
-    fn render_lines(&self, t: &Theme, gate: &dyn Fn(&A) -> Gate) -> Vec<Line<'static>> {
+    fn render_groups(&self, t: &Theme, gate: &dyn Fn(&A) -> Gate) -> Vec<SheetGroup> {
+        let g = &t.glyphs;
+        let on = Style::new().fg(t.transient_argument);
+        let off = Style::new().dim();
+        let key_style = Style::new().fg(t.key);
         let mut out = Vec::new();
         for group in self.def.groups {
             // A group can lose all its items (scoped variables without a
@@ -275,107 +307,134 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
             if items.is_empty() {
                 continue;
             }
-            out.push(Line::from(Span::styled(
-                group.title.to_string(),
-                Style::new().fg(t.menu_title).add_modifier(Modifier::BOLD),
-            )));
+            let key_w = items.iter().map(|i| i.key().width()).max().unwrap_or(0) + 2;
+            let label_w = items
+                .iter()
+                .map(|i| match i {
+                    Item::Switch { label, .. } => label.width(),
+                    Item::Arg { label, shown, .. } => {
+                        label.width() + shown(&self.choices).map_or(0, |v| v.width() + 1)
+                    }
+                    Item::Action { desc, .. } => desc.width(),
+                    Item::Variable { .. } => 0,
+                })
+                .max()
+                .unwrap_or(0);
+            let key = |k: &str| Span::styled(format!("  {k:<key_w$}"), key_style);
+            let mut lines = Vec::new();
+            let mut wide = false;
             for item in items {
                 match item {
                     Item::Switch {
-                        key,
+                        key: k,
                         label,
                         desc,
                         is_on,
                         ..
                     } => {
-                        let style = if is_on(&self.choices) {
-                            Style::new().fg(t.transient_argument).bold()
+                        wide = true;
+                        let (glyph, style) = if is_on(&self.choices) {
+                            (g.on, on)
                         } else {
-                            Style::new().dim()
+                            (g.off, off)
                         };
-                        out.push(Line::from(vec![
-                            Span::raw(" "),
-                            Span::styled(format!("{key:<4}"), Style::new().fg(t.key)),
-                            // A long label still keeps a space before its description.
-                            Span::styled(format!("{label:<25} "), style),
+                        lines.push(Line::from(vec![
+                            key(k),
+                            Span::styled(format!("{glyph} {label:<label_w$}  "), style),
                             Span::raw(desc.to_string()),
                         ]));
                     }
                     Item::Arg {
-                        key,
+                        key: k,
                         label,
                         desc,
                         shown,
                         ..
                     } => {
-                        let (text, style) = match shown(&self.choices) {
-                            Some(v) => (
-                                format!("{label} {v}"),
-                                Style::new().fg(t.transient_argument).bold(),
-                            ),
-                            None => (label.to_string(), Style::new().dim()),
+                        wide = true;
+                        let (glyph, text, style) = match shown(&self.choices) {
+                            Some(v) => (g.on, format!("{label} {v}"), on),
+                            None => (g.off, label.to_string(), off),
                         };
-                        out.push(Line::from(vec![
-                            Span::raw(" "),
-                            Span::styled(format!("{key:<4}"), Style::new().fg(t.key)),
-                            Span::styled(format!("{text:<25} "), style),
+                        lines.push(Line::from(vec![
+                            key(k),
+                            Span::styled(format!("{glyph} {text:<label_w$}  "), style),
                             Span::raw(desc.to_string()),
                         ]));
                     }
-                    Item::Action { key, desc, build } => {
-                        out.push(action_line(t, key, desc, gate(&build(&self.choices))));
+                    Item::Action {
+                        key: k,
+                        desc,
+                        build,
+                    } => {
+                        let gate = gate(&build(&self.choices));
+                        lines.push(action_line(t, key(k), desc, label_w, gate));
                     }
-                    Item::Variable { key, view, .. } => {
+                    Item::Variable { key: k, view, .. } => {
+                        wide = true;
                         if let Some(view) = view(&self.choices) {
-                            out.push(variable_line(t, key, &view));
+                            lines.push(variable_line(t, key(k), &view));
                         }
                     }
                 }
             }
+            out.push(SheetGroup {
+                title: Line::from(Span::styled(
+                    group.title.to_string(),
+                    Style::new()
+                        .fg(t.section_heading)
+                        .add_modifier(Modifier::BOLD),
+                )),
+                lines,
+                wide,
+            });
         }
         out
     }
 }
 
-fn action_line(t: &Theme, key: &str, desc: &str, gate: Gate) -> Line<'static> {
-    let key = Span::styled(format!("{key:<4}"), Style::new().fg(t.key));
-    let padded = format!("{desc:<28} ");
+/// `key desc`, and when the policy has a say, its mark and what to use
+/// instead (or why it is safe) in a column after the longest description.
+fn action_line(
+    t: &Theme,
+    key: Span<'static>,
+    desc: &str,
+    desc_w: usize,
+    gate: Gate,
+) -> Line<'static> {
+    let padded = format!("{desc:<desc_w$}   ");
     let spans = match gate {
         Gate::Open(None) => vec![key, Span::raw(desc.to_string())],
         Gate::Open(Some(note)) => vec![
             key,
             Span::raw(padded),
-            Span::styled("✓ ", Style::new().fg(t.success)),
+            Span::styled("✓   ", Style::new().fg(t.success)),
             Span::styled(note, Style::new().dim()),
         ],
         Gate::Warned(instead) => vec![
             key,
             Span::raw(padded),
-            Span::styled("⚠ → ", Style::new().fg(t.warning)),
+            Span::styled("⚠   ", Style::new().fg(t.warning)),
+            Span::styled("→ ", Style::new().fg(t.menu_title)),
             Span::raw(instead),
         ],
         Gate::Blocked(instead) => vec![
             key.dim(),
             Span::styled(padded, Style::new().dim()),
-            Span::styled("✗ → ", Style::new().fg(t.error)),
+            Span::styled("✗   ", Style::new().fg(t.error)),
+            Span::styled("→ ", Style::new().fg(t.menu_title)),
             Span::raw(instead),
         ],
     };
-    let mut line = vec![Span::raw(" ")];
-    line.extend(spans);
-    Line::from(line)
+    Line::from(spans)
 }
 
 /// `key name value`, or for a closed set every choice inline with the
 /// current one lit (`[true|false|default:false]`).
-fn variable_line(t: &Theme, key: &str, v: &VariableView) -> Line<'static> {
+fn variable_line(t: &Theme, key: Span<'static>, v: &VariableView) -> Line<'static> {
     let on = Style::new().fg(t.transient_argument).bold();
     let off = Style::new().dim();
-    let mut spans = vec![
-        Span::raw(" "),
-        Span::styled(format!("{key:<4}"), Style::new().fg(t.key)),
-        Span::raw(format!("{:<32}", v.name)),
-    ];
+    let mut spans = vec![key, Span::raw(format!("{:<32}", v.name))];
     if v.choices.is_empty() {
         spans.push(match &v.value {
             Some(value) => Span::styled(value.clone(), on),
@@ -478,7 +537,7 @@ mod tests {
     fn variables_hide_without_scope_and_edit_with_one() {
         let mut st = TransientState::new(&VARS);
         assert!(
-            st.render_lines(&Theme::default(), &|_| Gate::Open(None))
+            st.render_groups(&Theme::default(), &|_| Gate::Open(None))
                 .is_empty()
         );
         assert_eq!(st.on_key(&key('r')), TransientResult::Unbound);
@@ -491,11 +550,27 @@ mod tests {
                 action: "edit"
             }
         );
-        let lines = st.render_lines(&Theme::default(), &|_| Gate::Open(None));
+        let groups = st.render_groups(&Theme::default(), &|_| Gate::Open(None));
         assert_eq!(
-            lines[1].to_string().trim_end(),
-            " r   branch.main.rebase              [true|false|default:false]"
+            groups[0].lines[0].to_string().trim_end(),
+            "  r  branch.main.rebase              [true|false|default:false]"
         );
+    }
+
+    #[test]
+    fn arrows_scroll_the_sheet_and_keep_the_menu_open() {
+        let mut st = TransientState::new(&MENU);
+        let down = KeyPress::new(KeyCode::Down, KeyModifiers::NONE);
+        let up = KeyPress::new(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(st.on_key(&down), TransientResult::Consumed);
+        assert_eq!(st.scroll(), 1);
+        for _ in 0..10 {
+            st.on_key(&down);
+        }
+        // Two items and one group: never more than four lines to pass.
+        assert_eq!(st.scroll(), 4);
+        st.on_key(&up);
+        assert_eq!(st.scroll(), 3);
     }
 
     #[test]

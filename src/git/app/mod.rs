@@ -197,6 +197,11 @@ pub struct App {
     pub scrolloff: usize,
     pub pending: Vec<KeyPress>,
     pub transient: Option<Box<dyn OpenMenu<TransientAction>>>,
+    /// The menu whose action opened the prompt in front, shown dimmed
+    /// above it until the flow ends.
+    pub behind: Option<Box<dyn OpenMenu<TransientAction>>>,
+    /// Earlier answers to each prompt, for M-p / M-n.
+    pub history: crate::ui::input::History,
     /// The menu `transient` shows; it decides the candidates of an
     /// argument's picker.
     pub menu: Option<Menu>,
@@ -251,6 +256,8 @@ impl App {
             scrolloff,
             pending: Vec::new(),
             transient: None,
+            behind: None,
+            history: Default::default(),
             menu: None,
             input: None,
             confirm: None,

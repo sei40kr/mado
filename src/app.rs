@@ -440,6 +440,7 @@ impl Session {
                 },
             ],
             switch_key,
+            op: None,
         };
         render::draw_top_bar(f, top, theme, &bar);
         match &mut self.backend {

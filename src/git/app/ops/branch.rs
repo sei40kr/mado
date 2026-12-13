@@ -374,9 +374,10 @@ mod tests {
     fn menu_lines(app: &App) -> Vec<String> {
         let theme = crate::theme::Theme::default();
         let menu = app.transient.as_ref().expect("a menu is open");
-        let lines = menu.render_lines(&theme, &|_| crate::ui::transient::Gate::Open(None));
-        lines
+        let groups = menu.render_groups(&theme, &|_| crate::ui::transient::Gate::Open(None));
+        groups
             .iter()
+            .flat_map(|g| std::iter::once(&g.title).chain(&g.lines))
             .map(|l| l.to_string().trim_end().into())
             .collect()
     }
@@ -670,7 +671,7 @@ mod tests {
         fake.set_variable(&Variable::PullRebase, "true");
         keys(&mut app, "b");
         assert!(menu_lines(&app).contains(
-            &" r   branch.main.rebase              [true|false|pull.rebase:true]".to_string()
+            &"  r  branch.main.rebase              [true|false|pull.rebase:true]".to_string()
         ));
     }
 
@@ -730,10 +731,10 @@ mod tests {
             menu_lines(&app),
             vec![
                 "Configure branch",
-                " d   branch.topic.description        unset",
-                " u   branch.topic.upstream           unset",
-                " r   branch.topic.rebase             [true|false|default:false]",
-                " p   branch.topic.pushRemote         unset",
+                "  d  branch.topic.description        unset",
+                "  u  branch.topic.upstream           unset",
+                "  r  branch.topic.rebase             [true|false|default:false]",
+                "  p  branch.topic.pushRemote         unset",
             ]
         );
     }

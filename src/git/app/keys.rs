@@ -14,6 +14,16 @@ impl App {
         if ev.kind != KeyEventKind::Press {
             return;
         }
+        self.route_key(ev);
+        // The menu an action came from stays in view while its prompts
+        // are open, and a prompt recalls its earlier answers.
+        match self.input.as_mut() {
+            Some(input) => self.history.attach(&mut input.state),
+            None => self.behind = None,
+        }
+    }
+
+    fn route_key(&mut self, ev: KeyEvent) {
         let kp = normalize(&ev);
         self.message = None;
 
@@ -35,6 +45,7 @@ impl App {
                     self.message = Some("aborted".into());
                 }
                 InputResult::Submit(value) => {
+                    self.history.record(&input.state, &value);
                     if let Err(e) = input.submit(self, value) {
                         self.message = Some(e.into());
                     }
@@ -97,7 +108,9 @@ impl App {
                 // A blocked action leaves the menu open.
                 TransientResult::Invoke(action) => {
                     if self.permit_action(&action) {
+                        let menu = self.transient.take();
                         self.close_transient();
+                        self.behind = menu;
                         self.invoke_transient(action);
                     }
                 }
