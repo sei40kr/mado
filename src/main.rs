@@ -1,4 +1,4 @@
-use mado::{config, event};
+use mado::{config, detect, event};
 
 use std::io::stdout;
 use std::sync::Arc;
@@ -13,19 +13,23 @@ use ratatui::crossterm::terminal::{
 };
 
 use mado::app::{AppEvent, Backend, Session};
-use mado::jj::app::App;
-use mado::jj::app::command::default_keymaps;
+use mado::git::cli::GitCli;
 use mado::jj::cli::JjCli;
 use mado::jj::op::Revset;
 
 fn main() -> Result<()> {
     let cwd = std::env::current_dir()?;
-    let jj =
-        JjCli::discover(&cwd).context("not inside a jj repository (or jj is not installed)")?;
+    let choice = detect::parse_args(std::env::args().skip(1))
+        .and_then(|flag| detect::choose(detect::find(&cwd).as_ref(), flag));
+    let choice = match choice {
+        Ok(choice) => choice,
+        Err(reason) => {
+            eprintln!("mado: {reason}");
+            std::process::exit(2);
+        }
+    };
 
     let (cfg, mut warnings) = config::load();
-    let mut keymaps = default_keymaps();
-    config::apply_keys(&cfg, &mut keymaps, &mut warnings);
     let mut theme = config::base_theme(&cfg, &mut warnings);
     config::apply_colors(&cfg, &mut theme, &mut warnings);
     let scrolloff = cfg.scrolloff.unwrap_or(3);
@@ -33,22 +37,37 @@ fn main() -> Result<()> {
     let (tx, rx) = crossbeam_channel::unbounded::<AppEvent>();
     let input_paused = Arc::new(AtomicBool::new(false));
     event::spawn_input_thread(tx.clone(), input_paused.clone());
-    let _watcher = event::spawn_repo_watcher(tx.clone(), &jj.jj_dir);
 
-    let mut app = App::new(Arc::new(jj), tx, keymaps, theme, scrolloff);
-    if let Some(revset) = cfg.log_revset.as_deref() {
-        match Revset::parse(revset) {
-            Ok(r) => app.log_revset = Some(r),
-            Err(e) => warnings.push(format!("config: log_revset: {e}")),
+    let (backend, _watcher) = match choice {
+        detect::Choice::Jj => {
+            let jj = JjCli::discover(&cwd).context("cannot open the jj repository")?;
+            let watcher = event::spawn_jj_watcher(tx.clone(), &jj.jj_dir);
+            let mut keymaps = mado::jj::app::command::default_keymaps();
+            config::apply_keys(&cfg, &mut keymaps, &mut warnings);
+            let mut app = mado::jj::app::App::new(Arc::new(jj), tx, keymaps, theme, scrolloff);
+            if let Some(revset) = cfg.log_revset.as_deref() {
+                match Revset::parse(revset) {
+                    Ok(r) => app.log_revset = Some(r),
+                    Err(e) => warnings.push(format!("config: log_revset: {e}")),
+                }
+            }
+            app.message = warnings.first().cloned();
+            app.refresh();
+            (Backend::Jj(app), watcher)
         }
-    }
-    if let Some(w) = warnings.first() {
-        app.message = Some(w.clone());
-    }
-    app.refresh();
-    let mut session = Session {
-        backend: Backend::Jj(app),
+        detect::Choice::Git => {
+            let git = GitCli::discover(&cwd).context("cannot open the git repository")?;
+            let watcher = event::spawn_git_watcher(tx.clone(), git.git_dir());
+            // shortcut: git keys are not configurable yet; the config layout
+            // for both backends' keys lands with the next phase.
+            let keymaps = mado::git::app::command::default_keymaps();
+            let mut app = mado::git::app::App::new(Arc::new(git), tx, keymaps, theme, scrolloff);
+            app.message = warnings.first().cloned();
+            app.refresh();
+            (Backend::Git(app), watcher)
+        }
     };
+    let mut session = Session { backend };
 
     // From here on the terminal is in raw mode; make sure panics restore it.
     install_panic_hook();

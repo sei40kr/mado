@@ -54,7 +54,7 @@ pub fn spawn_input_thread(tx: Sender<AppEvent>, paused: Arc<AtomicBool>) {
 /// rewritten by snapshots our own reads trigger — it only changes when an
 /// actual operation ran, so watching it cannot feed back into itself.
 /// Returns the debouncer, which must stay alive for the watch to persist.
-pub fn spawn_repo_watcher(
+pub fn spawn_jj_watcher(
     tx: Sender<AppEvent>,
     jj_dir: &Path,
 ) -> Option<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>> {
@@ -87,5 +87,31 @@ pub fn spawn_repo_watcher(
         .watcher()
         .watch(&target, RecursiveMode::Recursive)
         .ok()?;
+    Some(debouncer)
+}
+
+/// Watch a git repository: the git dir itself (index, HEAD, MERGE_HEAD,
+/// ...) and its refs, for branch moves.
+pub fn spawn_git_watcher(
+    tx: Sender<AppEvent>,
+    git_dir: &Path,
+) -> Option<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>> {
+    let mut debouncer = new_debouncer(
+        Duration::from_millis(200),
+        move |res: DebounceEventResult| {
+            if res.is_ok() {
+                let _ = tx.send(AppEvent::RepoChanged);
+            }
+        },
+    )
+    .ok()?;
+    debouncer
+        .watcher()
+        .watch(git_dir, RecursiveMode::NonRecursive)
+        .ok()?;
+    let refs = git_dir.join("refs");
+    if refs.is_dir() {
+        let _ = debouncer.watcher().watch(&refs, RecursiveMode::Recursive);
+    }
     Some(debouncer)
 }
