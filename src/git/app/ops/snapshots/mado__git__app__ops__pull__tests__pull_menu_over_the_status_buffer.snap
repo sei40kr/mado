@@ -2,11 +2,11 @@
 source: src/git/app/ops/pull.rs
 expression: terminal.backend()
 ---
-" Head:     main abc1234 second                                          "
-" Merge:    origin/main (ahead 1, behind 0)                              "
+" Head      main  second                                                 "
+" Merge     origin/main  ↑1 ↓0                                           "
 "                                                                        "
-" Untracked files (1)                                                    "
-" notes.txt                                                              "
+" ▾ Untracked files  1                                                   "
+"     ?  notes.txt                                                       "
 "────────────────────────────────────────────────────────────────────────"
 " Pull                                                          C-g quit "
 "                                                                        "

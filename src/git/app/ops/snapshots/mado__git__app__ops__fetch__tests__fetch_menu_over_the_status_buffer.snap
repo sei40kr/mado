@@ -2,14 +2,14 @@
 source: src/git/app/ops/fetch.rs
 expression: terminal.backend()
 ---
-" Head:     main abc1234 second                                          "
-" Merge:    origin/main (ahead 1, behind 0)                              "
+" Head      main  second                                                 "
+" Merge     origin/main  ↑1 ↓0                                           "
 "                                                                        "
-" Untracked files (1)                                                    "
-" notes.txt                                                              "
+" ▾ Untracked files  1                                                   "
+"     ?  notes.txt                                                       "
 "                                                                        "
-" Unstaged changes (1)                                                   "
-" modified   a.txt                                                       "
+" ▾ Unstaged changes  1                                                  "
+"   ▾ M  a.txt                                              +1  ▰▰▰▰▰▰▰▰ "
 "────────────────────────────────────────────────────────────────────────"
 " Fetch                                                         C-g quit "
 "                                                                        "

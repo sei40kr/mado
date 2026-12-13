@@ -680,11 +680,14 @@ pub enum LogRevs {
     Reflog(Rev),
 }
 
+/// How many commits a log buffer reads unless told otherwise (Magit's).
+pub const LOG_LIMIT: usize = 256;
+
 /// Log filters. The free-text ones go to git as one `--opt=value` argument
 /// each, so they need no checking.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LogOptions {
-    /// `None` reads Magit's default of 256 commits.
+    /// `None` reads `LOG_LIMIT`.
     pub limit: Option<NonZeroUsize>,
     pub author: Option<String>,
     pub grep: Option<String>,
@@ -695,6 +698,13 @@ pub struct LogOptions {
     /// Trace the evolution of a line range (`-L`).
     pub lines: Option<String>,
     pub simplify_by_decoration: bool,
+}
+
+impl LogOptions {
+    /// How many commits the log reads.
+    pub fn limit(&self) -> usize {
+        self.limit.map_or(LOG_LIMIT, NonZeroUsize::get)
+    }
 }
 
 /// A name list the pickers offer.

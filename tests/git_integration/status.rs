@@ -81,6 +81,32 @@ fn upstream_ahead_and_behind() {
 }
 
 #[test]
+fn push_target_and_latest_tag() {
+    let remote = Repo::bare();
+    let repo = Repo::clone_of(&remote)
+        .commit("base.txt", "base\n", "base")
+        .git(&["push", "-q", "-u", "origin", "main"])
+        .git(&["tag", "v0.1.0-rc-1"])
+        .commit("mine.txt", "mine\n", "mine")
+        .commit("more.txt", "more\n", "more");
+
+    let snap = snapshot(&repo);
+
+    let push = snap.push.expect("main pushes to origin/main");
+    assert_eq!((push.name.as_str(), push.ahead), ("origin/main", 2));
+    let tag = snap.tag.expect("HEAD descends from the tag");
+    assert_eq!((tag.name.as_str(), tag.ahead), ("v0.1.0-rc-1", 2));
+}
+
+#[test]
+fn no_push_target_or_tag_reads_as_none() {
+    let snap = snapshot(&Repo::init().commit("a.txt", "a\n", "base"));
+
+    assert_eq!(snap.push, None);
+    assert_eq!(snap.tag, None);
+}
+
+#[test]
 fn stashes_newest_first() {
     let repo = Repo::init()
         .commit("a.txt", "one\n", "base")

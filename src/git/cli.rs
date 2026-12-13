@@ -22,11 +22,11 @@ use super::{Git, GitError, Outcome, parse};
 /// commit.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// Pretty-format for log rows, parsed by `parse::parse_log_entries`.
-const LOG_FORMAT: &str = "--format=%h%x1f%D%x1f%s%x1f%an%x1f%ar";
-/// How many commits a log buffer reads unless told otherwise (Magit's).
-const LOG_LIMIT: usize = 256;
+const LOG_FORMAT: &str = "--format=%h%x1f%D%x1f%s%x1f%an%x1f%ar%x1f%p";
 /// Ref-row fields for `for-each-ref`, parsed by `parse::parse_refs`.
-const REF_FORMAT: &str = "--format=%(refname)\x1f%(objectname:short)\x1f%(HEAD)\x1f%(upstream:short)\x1f%(upstream:track)\x1f%(contents:subject)";
+const REF_FORMAT: &str = "--format=%(refname)\x1f%(objectname:short)\x1f%(HEAD)\x1f%(upstream:short)\x1f%(upstream:track)\x1f%(contents:subject)\x1f%(creatordate:relative)";
+/// The push target of the branch at HEAD, parsed by `parse::parse_push`.
+const PUSH_FORMAT: &str = "--format=%(HEAD)\x1f%(push:short)\x1f%(push:track)";
 /// Where a prepared rebase plan waits for `GIT_SEQUENCE_EDITOR` to copy it.
 const PLAN_FILE: &str = "mado-rebase-todo";
 
@@ -227,22 +227,35 @@ impl Git for GitCli {
         &self.repo_root
     }
 
-    /// The five reads are independent, and on a large repository `status`
-    /// and `diff` each stat the whole worktree, so they run concurrently.
+    /// The reads are independent, and on a large repository `status` and
+    /// `diff` each stat the whole worktree, so they run concurrently.
     fn snapshot(&self) -> Result<StatusSnapshot, GitError> {
-        let (status, unstaged, staged, log, stashes) = std::thread::scope(|s| {
+        let (status, unstaged, staged, log, stashes, push, tag) = std::thread::scope(|s| {
             let status = s.spawn(|| self.read(&["status", "--porcelain=v2", "--branch", "-z"]));
             let unstaged = s.spawn(|| self.read(&["diff", "--no-color", "--no-ext-diff"]));
             let staged =
                 s.spawn(|| self.read_any(&["diff", "--no-color", "--no-ext-diff", "--cached"]));
-            let log = s.spawn(|| self.read_any(&["log", "-n", "10", "--format=%h%x1f%D%x1f%s"]));
+            let log =
+                s.spawn(|| self.read_any(&["log", "-n", "10", "--decorate=full", LOG_FORMAT]));
             let stashes = s.spawn(|| self.read_any(&["stash", "list", "--format=%gd%x1f%s"]));
+            // Both fail harmlessly: on an unborn branch, without a tag.
+            let push = s.spawn(|| {
+                self.probe(&[
+                    "for-each-ref",
+                    "--points-at=HEAD",
+                    PUSH_FORMAT,
+                    "refs/heads",
+                ])
+            });
+            let tag = s.spawn(|| self.probe(&["describe", "--tags", "--long"]));
             (
                 status.join().unwrap(),
                 unstaged.join().unwrap(),
                 staged.join().unwrap(),
                 log.join().unwrap(),
                 stashes.join().unwrap(),
+                push.join().unwrap(),
+                tag.join().unwrap(),
             )
         });
         let st = parse::parse_status_v2(&status?);
@@ -279,6 +292,8 @@ impl Git for GitCli {
             staged,
             stashes: parse::parse_stash_list(&stashes?.stdout),
             recent,
+            push: push.as_deref().and_then(parse::parse_push),
+            tag: tag.as_deref().and_then(parse::parse_describe),
             jj: None,
         })
     }
@@ -585,9 +600,8 @@ fn shell_quote(s: &str) -> String {
 
 fn log_args(query: &LogQuery) -> Vec<String> {
     let o = &query.options;
-    let limit = o.limit.map_or(LOG_LIMIT, |n| n.get());
-    let mut step = Step::new(["log", LOG_FORMAT, "-n"])
-        .arg(limit.to_string())
+    let mut step = Step::new(["log", "--decorate=full", LOG_FORMAT, "-n"])
+        .arg(o.limit().to_string())
         .opt("--author=", o.author.as_ref())
         .opt("--grep=", o.grep.as_ref())
         .opt("-G", o.changes.as_ref())

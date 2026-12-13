@@ -512,9 +512,12 @@ pub(crate) mod tests {
         FileDiff {
             path: path.into(),
             hunks: vec![Hunk {
+                old_start: 1,
+                old_count: 1,
+                new_start: 1,
+                new_count: 2,
                 header: "@@ -1,1 +1,2 @@".into(),
                 lines: vec![" hello".into(), "+world".into()],
-                ..Hunk::default()
             }],
             ..FileDiff::default()
         }
@@ -539,7 +542,7 @@ pub(crate) mod tests {
             recent: vec![
                 LogEntry {
                     hash: "abc1234".into(),
-                    refs: "HEAD -> main".into(),
+                    refs: "HEAD -> refs/heads/main".into(),
                     subject: "second".into(),
                     ..Default::default()
                 },

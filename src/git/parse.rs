@@ -1,7 +1,9 @@
 //! Pure parsers for git plumbing/porcelain output. No I/O here — everything is
 //! unit-testable against fixture strings.
 
-use super::types::{BranchInfo, FileDiff, Hunk, LogEntry, RefEntry, RefKind, StashInfo};
+use super::types::{
+    BranchInfo, FileDiff, Hunk, LogEntry, RefDistance, RefEntry, RefKind, StashInfo,
+};
 
 /// Result of parsing `git status --porcelain=v2 --branch -z`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -179,9 +181,9 @@ fn unquote(s: &str) -> String {
     out
 }
 
-/// Parse `git log --format=%h%x1f%D%x1f%s%x1f%an%x1f%ar` (one commit per
-/// line, fields separated by US, 0x1f). Missing trailing fields are empty, so
-/// this also accepts the shorter `%h%x1f%D%x1f%s` used for recent commits.
+/// Parse `git log --format=%h%x1f%D%x1f%s%x1f%an%x1f%ar%x1f%p` (one commit
+/// per line, fields separated by US, 0x1f; `%p` space-separated). Missing
+/// trailing fields are empty, so shorter formats read too.
 pub fn parse_log_entries(text: &str) -> Vec<LogEntry> {
     text.lines()
         .filter_map(|l| {
@@ -196,6 +198,12 @@ pub fn parse_log_entries(text: &str) -> Vec<LogEntry> {
                 subject: f.next().unwrap_or("").to_string(),
                 author: f.next().unwrap_or("").to_string(),
                 date: f.next().unwrap_or("").to_string(),
+                parents: f
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect(),
             })
         })
         .collect()
@@ -203,8 +211,8 @@ pub fn parse_log_entries(text: &str) -> Vec<LogEntry> {
 
 /// Parse `git for-each-ref` with fields (US, 0x1f separated):
 /// `%(refname)`, `%(objectname:short)`, `%(HEAD)`, `%(upstream:short)`,
-/// `%(upstream:track)`, `%(contents:subject)`. The full refname decides the
-/// kind and short name; `refs/remotes/*/HEAD` symbolic pointers are skipped.
+/// `%(upstream:track)`, `%(contents:subject)`, `%(creatordate:relative)`.
+/// The full refname decides the kind and short name; `refs/remotes/*/HEAD` symbolic pointers are skipped.
 pub fn parse_refs(text: &str) -> Vec<RefEntry> {
     text.lines()
         .filter_map(|l| {
@@ -215,6 +223,7 @@ pub fn parse_refs(text: &str) -> Vec<RefEntry> {
             let upstream = f.next().unwrap_or("").to_string();
             let track = f.next().unwrap_or("").to_string();
             let subject = f.next().unwrap_or("").to_string();
+            let date = f.next().unwrap_or("").to_string();
             let (kind, name) = if let Some(n) = refname.strip_prefix("refs/heads/") {
                 (RefKind::LocalBranch, n)
             } else if let Some(n) = refname.strip_prefix("refs/remotes/") {
@@ -234,9 +243,44 @@ pub fn parse_refs(text: &str) -> Vec<RefEntry> {
                 upstream,
                 track,
                 is_head: head == "*",
+                date,
             })
         })
         .collect()
+}
+
+/// How far a branch is `(ahead, behind)` its upstream, from `%(upstream:track)`
+/// or `%(push:track)`: "[ahead 1, behind 2]", "[gone]", "".
+pub fn ahead_behind(track: &str) -> (u32, u32) {
+    let count = |word: &str| {
+        track
+            .split(['[', ']', ','])
+            .find_map(|part| part.trim().strip_prefix(word)?.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    (count("ahead"), count("behind"))
+}
+
+/// Parse `git for-each-ref --points-at=HEAD
+/// --format=%(HEAD)%x1f%(push:short)%x1f%(push:track) refs/heads`: the
+/// checked-out branch's push target and how far HEAD is ahead of it.
+pub fn parse_push(text: &str) -> Option<RefDistance> {
+    let mut f = text.lines().find(|l| l.starts_with('*'))?.split('\x1f');
+    f.next();
+    let name = f.next().filter(|n| !n.is_empty())?.to_string();
+    let (ahead, _) = ahead_behind(f.next().unwrap_or(""));
+    Some(RefDistance { name, ahead })
+}
+
+/// Parse `git describe --tags --long` ("v0.1.0-14-ga1b2c3d"): the tag and
+/// how many commits HEAD is past it. A tag may contain `-`, so the count
+/// and hash are split off the end.
+pub fn parse_describe(text: &str) -> Option<RefDistance> {
+    let mut parts = text.trim().rsplitn(3, '-');
+    parts.next()?.strip_prefix('g')?;
+    let ahead = parts.next()?.parse().ok()?;
+    let name = parts.next().filter(|n| !n.is_empty())?.to_string();
+    Some(RefDistance { name, ahead })
 }
 
 /// Parse `git stash list --format=%gd%x1f%s`.
@@ -367,6 +411,55 @@ Binary files a/img.png and b/img.png differ
         assert_eq!(entries[0].date, "2 days ago");
         assert_eq!(entries[1].refs, "");
         assert_eq!(entries[1].subject, "plain commit");
+        assert!(entries[0].parents.is_empty(), "no %p field, no parents");
+    }
+
+    #[test]
+    fn log_entries_read_their_parents() {
+        let raw = "m1\x1f\x1fMerge topic\x1fAda\x1f1 day ago\x1fa1 b2\n\
+                   a1\x1f\x1fbase\x1fAda\x1f2 days ago\x1fr0\n\
+                   r0\x1f\x1froot\x1fAda\x1f3 days ago\x1f\n";
+        let entries = parse_log_entries(raw);
+        assert_eq!(entries[0].parents, ["a1", "b2"]);
+        assert_eq!(entries[0].date, "1 day ago");
+        assert_eq!(entries[1].parents, ["r0"]);
+        assert!(entries[2].parents.is_empty());
+    }
+
+    #[test]
+    fn ahead_behind_reads_both_counts() {
+        assert_eq!(ahead_behind("[ahead 1, behind 2]"), (1, 2));
+        assert_eq!(ahead_behind("[behind 3]"), (0, 3));
+        assert_eq!(ahead_behind("ahead 4"), (4, 0));
+        assert_eq!(ahead_behind("[gone]"), (0, 0));
+        assert_eq!(ahead_behind(""), (0, 0));
+    }
+
+    #[test]
+    fn push_target_of_the_checked_out_branch() {
+        let raw = " \x1forigin/other\x1f\n*\x1forigin/main\x1f[ahead 2]\n";
+        assert_eq!(
+            parse_push(raw),
+            Some(RefDistance {
+                name: "origin/main".into(),
+                ahead: 2
+            })
+        );
+        assert_eq!(parse_push("*\x1f\x1f\n"), None, "no push target");
+        assert_eq!(parse_push(" \x1forigin/x\x1f\n"), None, "detached");
+    }
+
+    #[test]
+    fn describe_splits_a_dashed_tag_from_its_distance() {
+        assert_eq!(
+            parse_describe("v0.1.0-rc-1-14-ga1b2c3d\n"),
+            Some(RefDistance {
+                name: "v0.1.0-rc-1".into(),
+                ahead: 14
+            })
+        );
+        assert_eq!(parse_describe("v1-0-gabc").map(|d| d.ahead), Some(0));
+        assert_eq!(parse_describe(""), None);
     }
 
     #[test]
@@ -374,7 +467,7 @@ Binary files a/img.png and b/img.png differ
         let raw = "refs/heads/main\x1fabc123\x1f*\x1forigin/main\x1f[ahead 1]\x1ffix: thing\n\
                    refs/remotes/origin/main\x1fabc123\x1f\x1f\x1f\x1ffix: thing\n\
                    refs/remotes/origin/HEAD\x1fabc123\x1f\x1f\x1f\x1f\n\
-                   refs/tags/v1.0\x1fdef456\x1f\x1f\x1f\x1frelease\n";
+                   refs/tags/v1.0\x1fdef456\x1f\x1f\x1f\x1frelease\x1f2 weeks ago\n";
         let refs = parse_refs(raw);
         assert_eq!(refs.len(), 3, "origin/HEAD is skipped");
         assert_eq!(refs[0].kind, RefKind::LocalBranch);
@@ -388,5 +481,6 @@ Binary files a/img.png and b/img.png differ
         assert_eq!(refs[2].kind, RefKind::Tag);
         assert_eq!(refs[2].name, "v1.0");
         assert_eq!(refs[2].subject, "release");
+        assert_eq!(refs[2].date, "2 weeks ago");
     }
 }

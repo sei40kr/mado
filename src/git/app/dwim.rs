@@ -1,10 +1,13 @@
 //! Do-what-I-mean commands: stage, unstage, discard, visit and copy act on
-//! whatever section is at point.
+//! whatever section is at point; the bottom bar's hints say what they would
+//! do there.
 
 use crate::git::op::{ApplyTo, Op, Pathspec, Rev};
 use crate::git::patch::{self, LineOp};
 use crate::git::types::DiffArea;
+use crate::ui::command::Shared;
 
+use super::command::{Command, Menu};
 use super::section::{Group, SectionValue};
 use super::{App, BufferKind, Confirm, PendingAction};
 
@@ -256,6 +259,83 @@ impl App {
         };
         let read = rev.clone();
         self.load_revision(rev.to_string(), Some(rev), move |git| git.revision(&read));
+    }
+
+    /// What the keys would do at point, each beside the key the keymaps bind
+    /// it to, for the bottom bar.
+    pub(super) fn hints_at_point(&self) -> Vec<(String, String)> {
+        use Command::{Discard, Stage, Unstage};
+        let shared = Command::Shared;
+        let hints: Vec<(Command, &str)> = match self.value_at_point() {
+            SectionValue::Group(Group::Untracked) => {
+                vec![(Stage, "stage all"), (Discard, "delete all")]
+            }
+            SectionValue::Group(Group::Unstaged) => {
+                vec![(Stage, "stage all"), (Discard, "discard all")]
+            }
+            SectionValue::Group(Group::Staged) => {
+                vec![(Unstage, "unstage all"), (Discard, "discard all")]
+            }
+            SectionValue::File { area, .. } => match area {
+                DiffArea::Untracked => vec![(Stage, "stage"), (Discard, "delete")],
+                DiffArea::Unstaged => vec![(Stage, "stage"), (Discard, "discard")],
+                DiffArea::Staged => vec![(Unstage, "unstage")],
+                DiffArea::Committed => vec![],
+            },
+            SectionValue::Hunk {
+                area,
+                path,
+                hunk_idx,
+            } => {
+                let line = self.on_changed_line(area, &path, hunk_idx);
+                match area {
+                    DiffArea::Unstaged if line => {
+                        vec![(Stage, "stage line"), (Discard, "discard hunk")]
+                    }
+                    DiffArea::Unstaged => vec![(Stage, "stage hunk"), (Discard, "discard hunk")],
+                    DiffArea::Staged if line => vec![(Unstage, "unstage line")],
+                    DiffArea::Staged => vec![(Unstage, "unstage hunk")],
+                    _ => vec![],
+                }
+            }
+            SectionValue::Commit { .. } => vec![
+                (shared(Shared::Visit), "show"),
+                (Command::Transient(Menu::CherryPick), "cherry-pick"),
+                (shared(Shared::Copy), "copy"),
+            ],
+            SectionValue::Stash { .. } => {
+                vec![
+                    (shared(Shared::Visit), "show"),
+                    (shared(Shared::Copy), "copy"),
+                ]
+            }
+            _ => vec![],
+        };
+        hints
+            .into_iter()
+            .chain([(shared(Shared::Help), "help")])
+            .filter_map(|(cmd, what)| Some((self.key_for(cmd)?, what.to_string())))
+            .collect()
+    }
+
+    /// The shortest key bound to `cmd` in the buffer in front.
+    pub(super) fn key_for(&self, cmd: Command) -> Option<String> {
+        self.keymaps
+            .local
+            .get(&self.buffer_kind())
+            .and_then(|m| m.keys_for(cmd))
+            .or_else(|| self.keymaps.global.keys_for(cmd))
+    }
+
+    /// Whether point is on an added or removed line of the hunk, which the
+    /// line-level commands act on.
+    fn on_changed_line(&self, area: DiffArea, path: &str, hunk_idx: usize) -> bool {
+        let Some(buf) = self.buffers.last() else {
+            return false;
+        };
+        let line = buf.pane.current().and_then(|c| c.body_idx);
+        line.and_then(|i| buf.find_file(area, path)?.hunks.get(hunk_idx)?.lines.get(i))
+            .is_some_and(|l| l.starts_with(['+', '-']))
     }
 
     /// Copy the revision the current buffer is about (`y b`): the commit a

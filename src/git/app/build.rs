@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
@@ -13,6 +13,7 @@ use crate::git::guard::{JjState, Level};
 use crate::git::todo::{TodoAction, TodoEntry};
 use crate::git::types::{DiffArea, FileDiff, LogEntry, RefEntry, RefKind, StatusSnapshot};
 use crate::theme::Theme;
+use crate::ui::diff::{self, hunk_header, hunk_lines, path_spans};
 
 fn heading_style() -> Style {
     Style::new().add_modifier(Modifier::BOLD)
@@ -20,6 +21,72 @@ fn heading_style() -> Style {
 
 fn group_heading(t: &Theme, text: String) -> Line<'static> {
     Line::from(Span::styled(text, heading_style().fg(t.section_heading)))
+}
+
+/// `text` padded by a space each side on its own background: a ref or a
+/// count.
+pub fn chip(text: &str, fg: Color, bg: Color) -> Span<'static> {
+    Span::styled(format!(" {text} "), Style::new().fg(fg).bg(bg))
+}
+
+fn count_chip(t: &Theme, n: usize) -> Span<'static> {
+    chip(&n.to_string(), t.badge_fg, t.badge_bg)
+}
+
+/// `↑2`, lit while it counts something.
+pub fn arrow(t: &Theme, arrow: &str, n: i64) -> Span<'static> {
+    let style = if n == 0 {
+        Style::new().dim()
+    } else {
+        Style::new().fg(t.warning)
+    };
+    Span::styled(format!("{arrow}{n}"), style)
+}
+
+/// A status group's heading: the title, its count as a chip, a fold
+/// marker, and its name in the breadcrumbs.
+fn group(t: &Theme, group: Group, title: &str, count: Option<usize>, crumb: &str) -> Section {
+    let mut spans = vec![Span::styled(
+        title.to_string(),
+        heading_style().fg(t.section_heading),
+    )];
+    if let Some(n) = count {
+        spans.push(Span::raw(" "));
+        spans.push(count_chip(t, n));
+        // A line ending on a background would carry it to the edge.
+        spans.push(Span::raw(" "));
+    }
+    let mut g = Section::new(
+        0,
+        &format!("group:{crumb}"),
+        SectionValue::Group(group),
+        Line::from(spans),
+    );
+    g.fold_marker = true;
+    g.crumb = Some(crumb.to_string());
+    g
+}
+
+fn basename(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
+}
+
+/// A file row: its status letter and path, indented past the fold marker's
+/// column when it has none, so letters line up either way.
+fn file_heading(
+    letter: &str,
+    color: Color,
+    path: Vec<Span<'static>>,
+    foldable: bool,
+) -> Line<'static> {
+    let mut spans = vec![
+        Span::raw(if foldable { "  " } else { "    " }),
+        Span::styled(letter.to_string(), Style::new().fg(color)),
+        Span::raw("  "),
+    ];
+    spans.extend(path);
+    Line::from(spans)
 }
 
 /// `guard` is the guard's level in a colocated repository.
@@ -33,59 +100,62 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, guard: Option<Level>) -> Sect
     root.body = header.into_iter().map(Rc::new).collect();
 
     if !s.untracked.is_empty() {
-        let mut g = Section::new(
-            0,
-            "group:untracked",
-            SectionValue::Group(Group::Untracked),
-            group_heading(t, format!("Untracked files ({})", s.untracked.len())),
+        let mut g = group(
+            t,
+            Group::Untracked,
+            "Untracked files",
+            Some(s.untracked.len()),
+            "Untracked",
         );
         for path in &s.untracked {
-            g.children.push(Section::new(
+            let mut f = Section::new(
                 g.id,
                 &format!("file:{path}"),
                 SectionValue::File {
                     area: DiffArea::Untracked,
                     path: path.clone(),
                 },
-                Line::from(Span::styled(path.clone(), Style::new().fg(t.untracked))),
-            ));
+                file_heading("?", t.untracked, path_spans(path), false),
+            );
+            f.crumb = Some(basename(path));
+            g.children.push(f);
         }
         root.children.push(g);
     }
 
     if !s.unmerged.is_empty() {
-        let mut g = Section::new(
-            0,
-            "group:unmerged",
-            SectionValue::Group(Group::Unmerged),
-            group_heading(t, format!("Unmerged paths ({})", s.unmerged.len())),
+        let mut g = group(
+            t,
+            Group::Unmerged,
+            "Unmerged paths",
+            Some(s.unmerged.len()),
+            "Unmerged",
         );
         for path in &s.unmerged {
-            g.children.push(Section::new(
+            let mut f = Section::new(
                 g.id,
                 &format!("file:{path}"),
                 SectionValue::Text,
-                Line::from(Span::styled(
-                    format!("conflict   {path}"),
-                    Style::new().fg(t.conflict),
-                )),
-            ));
+                file_heading("U", t.conflict, path_spans(path), false),
+            );
+            f.crumb = Some(basename(path));
+            g.children.push(f);
         }
         root.children.push(g);
     }
 
-    for (key, group, title, area, files) in [
+    for (group_of, title, crumb, area, files) in [
         (
-            "group:unstaged",
             Group::Unstaged,
             "Unstaged changes",
+            "Unstaged",
             DiffArea::Unstaged,
             &s.unstaged,
         ),
         (
-            "group:staged",
             Group::Staged,
             "Staged changes",
+            "Staged",
             DiffArea::Staged,
             &s.staged,
         ),
@@ -93,66 +163,44 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, guard: Option<Level>) -> Sect
         if files.is_empty() {
             continue;
         }
-        let mut g = Section::new(
-            0,
-            key,
-            SectionValue::Group(group),
-            group_heading(t, format!("{title} ({})", files.len())),
-        );
-        for fd in files.iter() {
-            g.children.push(file_section(t, g.id, area, fd));
-        }
+        let mut g = group(t, group_of, title, Some(files.len()), crumb);
+        g.children = file_sections(t, g.id, area, files);
         root.children.push(g);
     }
 
     if !s.stashes.is_empty() {
-        let mut g = Section::new(
-            0,
-            "group:stashes",
-            SectionValue::Group(Group::Stashes),
-            group_heading(t, format!("Stashes ({})", s.stashes.len())),
+        let mut g = group(
+            t,
+            Group::Stashes,
+            "Stashes",
+            Some(s.stashes.len()),
+            "Stashes",
         );
         for st in &s.stashes {
-            g.children.push(Section::new(
+            let name = format!("stash@{{{}}}", st.index);
+            let mut row = Section::new(
                 g.id,
                 &format!("stash:{}", st.index),
                 SectionValue::Stash { index: st.index },
                 Line::from(vec![
-                    Span::styled(format!("stash@{{{}}}", st.index), Style::new().fg(t.hash)),
+                    Span::raw("  "),
+                    Span::styled(name.clone(), Style::new().fg(t.hash)),
                     Span::raw(format!(" {}", st.message)),
                 ]),
-            ));
+            );
+            row.crumb = Some(name);
+            g.children.push(row);
         }
         root.children.push(g);
     }
 
     if !s.recent.is_empty() {
-        let mut g = Section::new(
-            0,
-            "group:recent",
-            SectionValue::Group(Group::Recent),
-            group_heading(t, "Recent commits".to_string()),
-        );
-        for c in &s.recent {
-            let mut spans = vec![
-                Span::styled(c.hash.clone(), Style::new().fg(t.hash)),
-                Span::raw(" "),
-            ];
-            spans.extend(ref_spans(t, &c.refs));
-            spans.push(Span::raw(c.subject.clone()));
-            g.children.push(Section::new(
-                g.id,
-                &format!("commit:{}", c.hash),
-                SectionValue::Commit {
-                    hash: c.hash.clone(),
-                },
-                Line::from(spans),
-            ));
-        }
+        let mut g = group(t, Group::Recent, "Recent commits", None, "Recent");
+        g.children = commit_rows(t, g.id, &s.recent);
         root.children.push(g);
     }
 
-    if root.children.is_empty() && root.body.len() <= 3 {
+    if root.children.is_empty() {
         root.push_body(Line::default());
         root.push_body(Line::from(Span::styled(
             "Nothing to see here — working tree clean.",
@@ -162,46 +210,128 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, guard: Option<Level>) -> Sect
     root
 }
 
+/// The status buffer's recent commits: hash, ref chips and subject, the
+/// author and age in the margin.
+fn commit_rows(t: &Theme, parent_id: u64, entries: &[LogEntry]) -> Vec<Section> {
+    let ages: Vec<String> = entries.iter().map(|e| short_age(&e.date)).collect();
+    let author_col = entries.iter().map(|e| e.author.width()).max().unwrap_or(0);
+    let date_col = ages.iter().map(|a| a.width()).max().unwrap_or(0);
+    entries
+        .iter()
+        .zip(ages)
+        .map(|(c, age)| {
+            let mut spans = vec![
+                Span::raw("  "),
+                Span::styled(c.hash.clone(), Style::new().fg(t.hash)),
+                Span::raw(" "),
+            ];
+            spans.extend(ref_chips(t, &c.refs));
+            spans.push(Span::raw(c.subject.clone()));
+            let mut sec = Section::new(
+                parent_id,
+                &format!("commit:{}", c.hash),
+                SectionValue::Commit {
+                    hash: c.hash.clone(),
+                },
+                Line::from(spans),
+            );
+            sec.margin = log_margin(t, &c.author, author_col, &age, date_col);
+            sec.crumb = Some(c.hash.clone());
+            sec
+        })
+        .collect()
+}
+
+/// `%ar`'s "3 days ago" as "3d" ("1 year, 2 months ago" as "1y"); anything
+/// else unchanged.
+pub fn short_age(date: &str) -> String {
+    let mut words = date.split([' ', ',']);
+    let (Some(n), Some(unit)) = (words.next(), words.next()) else {
+        return date.to_string();
+    };
+    let unit = match unit.trim_end_matches('s') {
+        "second" => "s",
+        "minute" => "m",
+        "hour" => "h",
+        "day" => "d",
+        "week" => "w",
+        "month" => "mo",
+        "year" => "y",
+        _ => return date.to_string(),
+    };
+    match n.parse::<u32>() {
+        Ok(n) => format!("{n}{unit}"),
+        Err(_) => date.to_string(),
+    }
+}
+
+fn label(text: &str) -> Span<'static> {
+    Span::styled(format!("{text:<9}"), Style::new().dim())
+}
+
 fn header_lines(t: &Theme, s: &StatusSnapshot) -> Vec<Line<'static>> {
     let mut out = Vec::new();
-    let branch_span = match (&s.branch.head, s.branch.detached) {
-        (Some(name), _) => Span::styled(name.clone(), Style::new().fg(t.branch).bold()),
-        (None, true) => Span::styled("(detached)".to_string(), Style::new().fg(t.repo_state)),
-        _ => Span::styled("(no branch)".to_string(), Style::new().fg(t.repo_state)),
+    let (hash, subject) = match s.head_summary.as_deref() {
+        Some(summary) => summary.split_once(' ').unwrap_or((summary, "")),
+        None => ("", "(no commits yet)"),
     };
-    let summary = s
-        .head_summary
-        .clone()
-        .unwrap_or_else(|| "(no commits yet)".to_string());
-    out.push(Line::from(vec![
-        Span::styled("Head:     ".to_string(), Style::new().dim()),
-        branch_span,
-        Span::raw(" "),
-        Span::raw(summary),
-    ]));
-    if let Some(upstream) = &s.branch.upstream {
-        let mut spans = vec![
-            Span::styled("Merge:    ".to_string(), Style::new().dim()),
-            Span::styled(upstream.clone(), Style::new().fg(t.upstream)),
-        ];
-        if s.branch.ahead != 0 || s.branch.behind != 0 {
-            spans.push(Span::raw(format!(
-                " (ahead {}, behind {})",
-                s.branch.ahead, s.branch.behind
-            )));
+    let mut head = vec![label("Head")];
+    match &s.branch.head {
+        Some(name) => head.push(chip(name, t.branch, t.chip_branch_bg).bold()),
+        None => {
+            let what = if s.branch.detached {
+                "(detached)"
+            } else {
+                "(no branch)"
+            };
+            head.push(Span::styled(
+                format!(" {what} "),
+                Style::new().fg(t.repo_state),
+            ));
+            if !hash.is_empty() {
+                head.push(Span::raw(" "));
+                head.push(Span::styled(hash.to_string(), Style::new().fg(t.hash)));
+            }
         }
-        out.push(Line::from(spans));
+    }
+    head.push(Span::raw(" "));
+    head.push(Span::raw(subject.to_string()));
+    out.push(Line::from(head));
+    if let Some(upstream) = &s.branch.upstream {
+        out.push(Line::from(vec![
+            label("Merge"),
+            chip(upstream, t.branch_remote, t.chip_remote_bg),
+            Span::raw(" "),
+            arrow(t, "↑", s.branch.ahead),
+            Span::raw(" "),
+            arrow(t, "↓", s.branch.behind),
+        ]));
+    }
+    if let Some(push) = &s.push {
+        out.push(Line::from(vec![
+            label("Push"),
+            chip(&push.name, t.branch_remote, t.chip_remote_bg),
+            Span::raw(" "),
+            arrow(t, "↑", push.ahead.into()),
+        ]));
+    }
+    if let Some(tag) = &s.tag {
+        out.push(Line::from(vec![
+            label("Tag"),
+            chip(&tag.name, t.tag, t.chip_tag_bg),
+            Span::styled(format!(" +{}", tag.ahead), Style::new().dim()),
+        ]));
     }
     if let Some(state) = &s.state {
         out.push(Line::from(vec![
-            Span::styled("State:    ".to_string(), Style::new().dim()),
+            label("State"),
             Span::styled(state.word(), Style::new().fg(t.repo_state).bold()),
         ]));
     }
     if let Some(jj) = &s.jj {
         let (prefix, rest) = jj.change.split_at(jj.change_prefix.min(jj.change.len()));
         out.push(Line::from(vec![
-            Span::styled("jj @:     ".to_string(), Style::new().dim()),
+            label("jj @"),
             Span::styled(prefix.to_string(), Style::new().fg(t.change_id).bold()),
             Span::styled(rest.to_string(), Style::new().fg(t.id_rest).dim()),
             Span::raw(" "),
@@ -233,13 +363,56 @@ fn guard_band(t: &Theme, level: Level, jj: &JjState, detached: bool) -> Line<'st
     Line::from(text).style(Style::new().bg(t.band_bg).fg(t.warning))
 }
 
-/// A file section with its hunks as children — shared by status and
-/// revision buffers.
-pub fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) -> Section {
-    let name = match &fd.old_path {
-        Some(old) => format!("{old} -> {}", fd.path),
-        None => fd.path.clone(),
+/// Lines `fd` adds and removes.
+fn added_removed(fd: &FileDiff) -> (usize, usize) {
+    fd.hunks.iter().fold((0, 0), |(a, r), h| {
+        let (ha, hr) = diff::count(&h.lines);
+        (a + ha, r + hr)
+    })
+}
+
+/// File sections with their hunks as children and a diffstat in the
+/// margin, the bars scaled to the largest change in `files` — shared by
+/// status and revision buffers.
+pub fn file_sections(
+    t: &Theme,
+    parent_id: u64,
+    area: DiffArea,
+    files: &[FileDiff],
+) -> Vec<Section> {
+    let counts: Vec<(usize, usize)> = files.iter().map(added_removed).collect();
+    let most = counts.iter().map(|(a, r)| a + r).max().unwrap_or(0);
+    let width = diff::stat_width(counts.iter().copied());
+    files
+        .iter()
+        .zip(counts)
+        .map(|(fd, (added, removed))| {
+            let mut sec = file_section(t, parent_id, area, fd);
+            if added + removed > 0 {
+                sec.margin = Some(diff::stat(t, added, removed, most, width));
+            }
+            sec
+        })
+        .collect()
+}
+
+fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) -> Section {
+    let (letter, color) = if fd.is_new {
+        ("A", t.diff_add)
+    } else if fd.is_deleted {
+        ("D", t.diff_remove)
+    } else if fd.old_path.is_some() {
+        ("R", t.file_status)
+    } else {
+        ("M", t.file_status)
     };
+    let mut path = Vec::new();
+    if let Some(old) = &fd.old_path {
+        path.extend(path_spans(old));
+        path.push(Span::styled(" → ", Style::new().dim()));
+    }
+    path.extend(path_spans(&fd.path));
+    let foldable = fd.is_binary || !fd.hunks.is_empty();
     let mut sec = Section::new(
         parent_id,
         &format!("file:{}", fd.path),
@@ -247,17 +420,13 @@ pub fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) ->
             area,
             path: fd.path.clone(),
         },
-        Line::from(vec![
-            Span::styled(
-                format!("{}   ", fd.status_word()),
-                Style::new().fg(t.file_status),
-            ),
-            Span::styled(name, heading_style()),
-        ]),
+        file_heading(letter, color, path, foldable),
     );
+    sec.fold_marker = true;
+    sec.crumb = Some(basename(&fd.path));
     if fd.is_binary {
         sec.push_body(Line::from(Span::styled(
-            "(binary file)".to_string(),
+            "      (binary file)".to_string(),
             Style::new().dim(),
         )));
     }
@@ -270,27 +439,28 @@ pub fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) ->
                 path: fd.path.clone(),
                 hunk_idx,
             },
-            Line::from(Span::styled(
-                hunk.header.clone(),
-                Style::new().fg(t.hunk_header),
-            )),
+            indented(hunk_header(t, &hunk.header), 6),
         );
-        for l in &hunk.lines {
-            h.push_body(diff_line(t, l));
+        h.crumb = Some(format!("hunk {}", hunk_idx + 1));
+        // One line per hunk line: line staging maps the body index back.
+        for line in hunk_lines(t, hunk.old_start, hunk.new_start, &hunk.lines) {
+            h.push_body(indented(line, 4));
         }
         sec.children.push(h);
     }
     sec
 }
 
-fn diff_line(t: &Theme, l: &str) -> Line<'static> {
-    let style = match l.as_bytes().first() {
-        Some(b'+') => Style::new().fg(t.diff_add),
-        Some(b'-') => Style::new().fg(t.diff_remove),
-        Some(b'\\') => Style::new().dim(),
-        _ => Style::new(),
+/// `line` after `n` spaces on its first span's background, so a coloured
+/// diff line stays one band.
+fn indented(line: Line<'static>, n: usize) -> Line<'static> {
+    let style = match line.spans.first().and_then(|s| s.style.bg) {
+        Some(bg) => Style::new().bg(bg),
+        None => Style::new(),
     };
-    Line::from(Span::styled(l.to_string(), style))
+    let mut spans = vec![Span::styled(" ".repeat(n), style)];
+    spans.extend(line.spans);
+    Line::from(spans)
 }
 
 /// Revision buffer (RET on a commit or stash): commit header text followed
@@ -301,10 +471,7 @@ pub fn build_revision(t: &Theme, header: &str, files: &[FileDiff]) -> Section {
         .lines()
         .map(|l| Rc::new(Line::from(l.to_string())))
         .collect();
-    for fd in files.iter() {
-        root.children
-            .push(file_section(t, 0, DiffArea::Committed, fd));
-    }
+    root.children = file_sections(t, 0, DiffArea::Committed, files);
     root
 }
 
@@ -341,7 +508,7 @@ pub fn build_log(t: &Theme, title: &str, entries: &[LogEntry]) -> Section {
             Span::styled(e.hash.clone(), Style::new().fg(t.hash)),
             Span::raw(" "),
         ];
-        spans.extend(ref_spans(t, &e.refs));
+        spans.extend(ref_chips(t, &e.refs));
         spans.push(Span::raw(e.subject.clone()));
         let mut sec = Section::new(
             0,
@@ -398,33 +565,31 @@ fn pad_start(s: &str, cols: usize) -> String {
     }
 }
 
-/// Turn git's `%D` decoration string ("HEAD -> main, origin/x, tag: v1")
-/// into colored tokens, magit-style: the current branch (in the branch color),
-/// remotes and tags in their own roles, no enclosing parentheses. Following
-/// magit, the bare `HEAD` pointer and symbolic `*/HEAD` refs are not shown.
-fn ref_spans(t: &Theme, refs: &str) -> Vec<Span<'static>> {
+/// Turn git's `%D` decorations, read with full refnames ("HEAD ->
+/// refs/heads/main, refs/remotes/origin/x, tag: refs/tags/v1"), into chips,
+/// each followed by a space: local branches, remote-tracking branches and
+/// tags in their own roles, the current branch bold. Following magit, the
+/// bare `HEAD` pointer, symbolic `*/HEAD` refs and other refs (the stash)
+/// are not shown.
+pub fn ref_chips(t: &Theme, refs: &str) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     for raw in refs.split(", ") {
-        let raw = raw.trim();
-        if raw.is_empty() || raw == "HEAD" || raw.ends_with("/HEAD") {
-            continue;
-        }
-        if let Some(branch) = raw.strip_prefix("HEAD -> ") {
-            // Current branch — the "HEAD ->" pointer itself is elided.
-            out.push(Span::styled(
-                branch.to_string(),
-                Style::new().fg(t.branch).bold(),
-            ));
-        } else if let Some(tag) = raw.strip_prefix("tag: ") {
-            out.push(Span::styled(tag.to_string(), Style::new().fg(t.tag).bold()));
-        } else if raw.contains('/') {
-            out.push(Span::styled(
-                raw.to_string(),
-                Style::new().fg(t.branch_remote),
-            ));
+        let (raw, current) = match raw.trim().strip_prefix("HEAD -> ") {
+            Some(branch) => (branch, true),
+            None => (raw.trim(), false),
+        };
+        let chip = if let Some(name) = raw.strip_prefix("refs/heads/") {
+            chip(name, t.branch, t.chip_branch_bg)
+        } else if let Some(name) = raw.strip_prefix("tag: refs/tags/") {
+            chip(name, t.tag, t.chip_tag_bg)
+        } else if let Some(name) = raw.strip_prefix("refs/remotes/")
+            && !name.ends_with("/HEAD")
+        {
+            chip(name, t.branch_remote, t.chip_remote_bg)
         } else {
-            out.push(Span::styled(raw.to_string(), Style::new().fg(t.branch)));
-        }
+            continue;
+        };
+        out.push(if current { chip.bold() } else { chip });
         out.push(Span::raw(" "));
     }
     out
@@ -611,39 +776,46 @@ mod tests {
             subject: subject.into(),
             author: "Ada".into(),
             date: "2 days ago".into(),
+            parents: Vec::new(),
         }
     }
 
     #[test]
-    fn log_decorations_drop_head_and_drop_parentheses() {
+    fn ref_chips_drop_head_pointers_and_other_refs() {
         let t = Theme::default();
-        let root = build_log(
+        let chips = ref_chips(
             &t,
-            "Commits in HEAD",
-            &[entry(
-                "abc123",
-                "HEAD -> main, origin/main, origin/HEAD, tag: v1.0",
-                "fix: thing",
-            )],
+            "HEAD -> refs/heads/main, refs/remotes/origin/main, refs/remotes/origin/HEAD, \
+             tag: refs/tags/v1.0, refs/stash",
         );
-        let heading = root.children[0].heading.to_string();
-        // magit-style: no parens, the "HEAD ->" pointer and origin/HEAD elided,
-        // the current branch and remaining refs shown as tokens.
-        assert_eq!(heading, "abc123 main origin/main v1.0 fix: thing");
+        let text: String = chips.iter().map(|s| s.content.to_string()).collect();
+        assert_eq!(text, " main   origin/main   v1.0  ");
     }
 
     #[test]
-    fn log_ref_tokens_carry_type_colors() {
-        let t = Theme::default();
-        let root = build_log(&t, "Log HEAD", &[entry("abc", "origin/main, tag: v1", "s")]);
-        let fgs: Vec<_> = root.children[0]
-            .heading
-            .spans
+    fn ref_chips_tell_a_slashed_local_branch_from_a_remote() {
+        let t = Theme::preset("tokyo-night").unwrap();
+        let chips = ref_chips(
+            &t,
+            "refs/heads/feat/x, refs/remotes/origin/x, tag: refs/tags/v1",
+        );
+        let styles: Vec<_> = chips
             .iter()
-            .map(|s| (s.content.to_string(), s.style.fg))
+            .filter(|s| s.content != " ")
+            .map(|s| (s.content.to_string(), s.style.fg, s.style.bg))
             .collect();
-        assert!(fgs.contains(&("origin/main".to_string(), Some(t.branch_remote))));
-        assert!(fgs.contains(&("v1".to_string(), Some(t.tag))));
+        assert_eq!(
+            styles,
+            [
+                (" feat/x ".into(), Some(t.branch), Some(t.chip_branch_bg)),
+                (
+                    " origin/x ".into(),
+                    Some(t.branch_remote),
+                    Some(t.chip_remote_bg)
+                ),
+                (" v1 ".into(), Some(t.tag), Some(t.chip_tag_bg)),
+            ]
+        );
     }
 
     #[test]
@@ -738,6 +910,7 @@ mod tests {
                 upstream: "origin/main".into(),
                 track: "[ahead 1]".into(),
                 is_head: true,
+                date: String::new(),
             },
             RefEntry {
                 kind: RefKind::Tag,
@@ -747,6 +920,7 @@ mod tests {
                 upstream: String::new(),
                 track: String::new(),
                 is_head: false,
+                date: String::new(),
             },
         ];
         let root = build_refs(&t, &refs);

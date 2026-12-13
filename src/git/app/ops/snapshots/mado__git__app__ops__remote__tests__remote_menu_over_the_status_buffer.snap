@@ -2,8 +2,8 @@
 source: src/git/app/ops/remote.rs
 expression: terminal.backend()
 ---
-" Head:     main abc1234 second                                                  "
-" Merge:    origin/main (ahead 1, behind 0)                                      "
+" Head      main  second                                                         "
+" Merge     origin/main  ↑1 ↓0                                                   "
 "                                                                                "
 "────────────────────────────────────────────────────────────────────────────────"
 " Remote                                                                C-g quit "

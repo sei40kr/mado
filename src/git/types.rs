@@ -49,8 +49,7 @@ impl FileDiff {
     }
 }
 
-/// One row of the log buffer and of the status "Recent commits" list (which
-/// leaves `author`/`date` empty).
+/// One row of the log buffer and of the status "Recent commits" list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LogEntry {
     /// Abbreviated hash.
@@ -61,6 +60,8 @@ pub struct LogEntry {
     pub author: String,
     /// Relative author date (`%ar`), e.g. "3 days ago".
     pub date: String,
+    /// Abbreviated parent hashes, first parent first; empty for a root.
+    pub parents: Vec<String>,
 }
 
 /// What kind of ref a `RefEntry` names, deciding its group and color in the
@@ -90,6 +91,16 @@ pub struct RefEntry {
     pub track: String,
     /// The currently checked-out branch (`%(HEAD)` == "*").
     pub is_head: bool,
+    /// When the ref's commit or tag was made, relative ("3 days ago").
+    pub date: String,
+}
+
+/// A ref the status header names, and how many commits HEAD is past it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefDistance {
+    /// Short name, e.g. "origin/main", "v0.1.0".
+    pub name: String,
+    pub ahead: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +166,10 @@ pub struct StatusSnapshot {
     pub staged: Arc<Vec<FileDiff>>,
     pub stashes: Vec<StashInfo>,
     pub recent: Vec<LogEntry>,
+    /// Where the branch pushes to; `None` without a push target.
+    pub push: Option<RefDistance>,
+    /// The latest tag HEAD descends from; `None` without one.
+    pub tag: Option<RefDistance>,
     /// jj's side, in a colocated repository.
     pub jj: Option<crate::git::guard::JjState>,
 }

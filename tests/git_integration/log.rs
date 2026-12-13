@@ -35,10 +35,39 @@ fn revs_read_newest_first_with_their_decorations() {
 
     assert_eq!(subjects(&entries), ["add b", "add a", "base"]);
     assert_eq!(entries[0].hash, repo.out(&["rev-parse", "--short", "HEAD"]));
-    assert_eq!(entries[0].refs, "HEAD -> main");
-    assert_eq!(entries[2].refs, "tag: v1");
+    assert_eq!(entries[0].refs, "HEAD -> refs/heads/main");
+    assert_eq!(entries[2].refs, "tag: refs/tags/v1");
     assert_eq!(entries[0].author, "Test User");
     assert!(!entries[0].date.is_empty());
+}
+
+#[test]
+fn decorations_tell_a_slashed_local_branch_from_a_remote() {
+    let repo =
+        linear()
+            .git(&["branch", "feat/x"])
+            .git(&["update-ref", "refs/remotes/origin/x", "HEAD"]);
+
+    let entries = log(&repo, head(), LogOptions::default());
+
+    assert_eq!(
+        entries[0].refs,
+        "HEAD -> refs/heads/main, refs/remotes/origin/x, refs/heads/feat/x"
+    );
+}
+
+#[test]
+fn entries_carry_their_parents() {
+    let repo = forked().git(&["merge", "-q", "--no-ff", "-m", "merge topic", "topic"]);
+
+    let entries = log(&repo, head(), LogOptions::default());
+
+    let short = |rev: &str| repo.out(&["rev-parse", "--short", rev]);
+    assert_eq!(entries[0].subject, "merge topic");
+    assert_eq!(entries[0].parents, [short("HEAD^1"), short("HEAD^2")]);
+    let root = entries.last().unwrap();
+    assert_eq!(root.subject, "base");
+    assert!(root.parents.is_empty());
 }
 
 #[test]
