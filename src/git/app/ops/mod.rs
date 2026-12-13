@@ -16,6 +16,7 @@ mod reset;
 pub(super) mod revert;
 mod sequencer;
 pub(super) mod stash;
+pub(super) mod submodule;
 pub(super) mod tag;
 #[cfg(test)]
 mod testing;
@@ -59,6 +60,7 @@ impl App {
             Menu::Stash => Box::new(TransientState::new(&stash::STASH)),
             Menu::Tag => Box::new(TransientState::new(&tag::TAG)),
             Menu::Log => Box::new(TransientState::new(&log::LOG)),
+            Menu::Submodule => Box::new(TransientState::new(&submodule::SUBMODULE)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -113,6 +115,7 @@ impl App {
             TransientAction::Stash(action, untracked) => self.stash_action(action, untracked),
             TransientAction::Tag(action, options) => self.tag_action(action, options),
             TransientAction::Log(action, options) => self.log_action(action, options),
+            TransientAction::Submodule(action, choices) => self.submodule_action(action, choices),
         }
     }
 

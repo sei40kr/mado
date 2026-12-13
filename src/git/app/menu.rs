@@ -46,6 +46,10 @@ pub enum TransientAction {
     Stash(super::ops::stash::StashAction, crate::git::op::Untracked),
     Tag(super::ops::tag::TagAction, crate::git::op::TagOptions),
     Log(super::ops::log::LogAction, crate::git::op::LogOptions),
+    Submodule(
+        super::ops::submodule::SubmoduleAction,
+        super::ops::submodule::SubmoduleChoices,
+    ),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
