@@ -1,0 +1,9 @@
+---
+source: src/doctor.rs
+expression: "render(&Report\n{\n    repo: None, jj: Err(\"cannot run jj: No such file or directory\".into()),\n    git: Ok(\"git version 2.56.1\".into()), flag: Some(Flag::Git), choice:\n    Err(\"not inside a git or jj repository\".into()), config:\n    Some((\"~/.config/mado/config.toml\".into(), false)), guard: &policy,\n    warnings: &[],\n})"
+---
+repo     ✗ none     not inside a git or jj repository
+jj       ✗ missing  cannot run jj: No such file or directory
+git      ✓ 2.56.1
+backend  ✗ none     not inside a git or jj repository
+config   ~/.config/mado/config.toml (not found; defaults)

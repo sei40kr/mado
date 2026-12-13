@@ -662,6 +662,15 @@ impl Jj for JjCli {
     }
 }
 
+/// What `jj --version` prints, or why jj could not be run.
+pub fn version() -> Result<String, String> {
+    match run_in(Path::new("."), &["--version"], false) {
+        Ok(out) if out.ok() => Ok(out.stdout.trim().to_string()),
+        Ok(out) => Err(out.stderr.trim().to_string()),
+        Err(e) => Err(format!("cannot run jj: {e}")),
+    }
+}
+
 fn run_in(dir: &Path, args: &[&str], ignore_working_copy: bool) -> Result<Captured, JjError> {
     let mut cmd = Command::new("jj");
     cmd.arg("--no-pager").arg("--color=never");

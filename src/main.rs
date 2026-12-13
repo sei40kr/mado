@@ -1,4 +1,5 @@
-use mado::{config, detect, event};
+use mado::git::guard;
+use mado::{cli, config, detect, doctor, event, git, jj};
 
 use std::io::stdout;
 use std::sync::Arc;
@@ -17,16 +18,82 @@ use mado::app::{AppEvent, Session, Setup, warnings_toast};
 use mado::jj::op::Revset;
 
 fn main() -> Result<()> {
-    let cwd = std::env::current_dir()?;
+    let cli = match cli::parse(std::env::args().skip(1)) {
+        Ok(cli) => cli,
+        Err(e) => {
+            eprintln!("mado: {e}");
+            std::process::exit(2);
+        }
+    };
+    if cli.command == cli::Command::Help {
+        print!("{}", cli::HELP);
+        return Ok(());
+    }
+    let mut cwd = std::env::current_dir()?;
+    if let Some(dir) = &cli.dir {
+        cwd = cwd.join(dir);
+    }
     let repo = detect::find(&cwd);
-    let choice = detect::parse_args(std::env::args().skip(1))
-        .and_then(|flag| detect::choose(repo.as_ref(), flag));
+    let choice = detect::choose(repo.as_ref(), cli.flag);
+
+    let config_path = cli.config.clone().or_else(config::config_path);
+    let (cfg, mut warnings) = config::load(config_path.as_deref());
+    if let Some(path) = &cli.config
+        && !path.is_file()
+    {
+        warnings.push(format!("config: cannot read {}", path.display()));
+    }
+    let config_shown = config_path
+        .as_deref()
+        .map(|p| (detect::display_path(p), p.is_file()));
+
+    match cli.command {
+        cli::Command::Guard => {
+            let source = match &config_shown {
+                Some((path, true)) => path.clone(),
+                _ => "defaults".into(),
+            };
+            print!("{}", guard::report(&cfg.guard, &source));
+            return Ok(());
+        }
+        cli::Command::Doctor => {
+            let (jj, git) = (jj::cli::version(), git::cli::version());
+            warnings.extend(version_warnings(repo.as_ref(), &jj, &git));
+            print!(
+                "{}",
+                doctor::render(&doctor::Report {
+                    repo: repo.as_ref(),
+                    jj,
+                    git,
+                    flag: cli.flag,
+                    choice,
+                    config: config_shown,
+                    guard: &cfg.guard,
+                    warnings: &warnings,
+                })
+            );
+            return Ok(());
+        }
+        cli::Command::Status | cli::Command::Help => {}
+    }
+
     let (Some(repo), Ok(choice)) = (repo, choice.clone()) else {
         eprintln!("mado: {}", choice.err().unwrap_or_default());
         std::process::exit(2);
     };
+    let (jj, git) = match &repo {
+        detect::Repo::Git { .. } => (Ok(String::new()), git::cli::version()),
+        detect::Repo::Jj { colocated, .. } => (
+            jj::cli::version(),
+            if *colocated {
+                git::cli::version()
+            } else {
+                Ok(String::new())
+            },
+        ),
+    };
+    warnings.extend(version_warnings(Some(&repo), &jj, &git));
 
-    let (cfg, mut warnings) = config::load(config::config_path().as_deref());
     let theme = config::theme(&cfg, &mut warnings);
     let git_keys = config::git_keymaps(&cfg, &mut warnings);
     let jj_keys = config::jj_keymaps(&cfg, &mut warnings);
@@ -119,6 +186,33 @@ fn run(
             return Ok(());
         }
     }
+}
+
+/// Warnings for the tools `repo` uses that are older than mado is tested
+/// with.
+fn version_warnings(
+    repo: Option<&detect::Repo>,
+    jj: &Result<String, String>,
+    git: &Result<String, String>,
+) -> Vec<String> {
+    let uses_jj = matches!(repo, Some(detect::Repo::Jj { .. }));
+    let uses_git = repo.is_none_or(|r| {
+        !matches!(
+            r,
+            detect::Repo::Jj {
+                colocated: false,
+                ..
+            }
+        )
+    });
+    let mut out = Vec::new();
+    if uses_jj && let Ok(v) = jj {
+        out.extend(doctor::version_warning("jj", v, doctor::MIN_JJ));
+    }
+    if uses_git && let Ok(v) = git {
+        out.extend(doctor::version_warning("git", v, doctor::MIN_GIT));
+    }
+    out
 }
 
 /// Put `text` on the system clipboard. A real clipboard tool is preferred so

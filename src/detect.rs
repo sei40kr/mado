@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 /// A backend asked for on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flag {
-    /// `-g`
+    /// `-g`, `--git`
     Git,
-    /// `-j`
+    /// `-j`, `--jj`
     Jj,
 }
 
@@ -97,23 +97,6 @@ pub fn choose(repo: Option<&Repo>, flag: Option<Flag>) -> Result<Choice, String>
     }
 }
 
-/// `-g` / `-j` from the arguments after the program name.
-pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Flag>, String> {
-    let mut flag = None;
-    for arg in args {
-        let next = match arg.as_str() {
-            "-g" => Flag::Git,
-            "-j" => Flag::Jj,
-            _ => return Err(format!("unknown argument: {arg}\nusage: mado [-g | -j]")),
-        };
-        if flag.is_some_and(|f| f != next) {
-            return Err("-g and -j cannot be combined".into());
-        }
-        flag = Some(next);
-    }
-    Ok(flag)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -179,15 +162,5 @@ mod tests {
                 .contains("jj git init")
         );
         assert!(choose(None, None).is_err());
-    }
-
-    #[test]
-    fn parses_flags() {
-        let args = |a: &[&str]| parse_args(a.iter().map(|s| s.to_string()));
-        assert_eq!(args(&[]), Ok(None));
-        assert_eq!(args(&["-g"]), Ok(Some(Flag::Git)));
-        assert_eq!(args(&["-j", "-j"]), Ok(Some(Flag::Jj)));
-        assert!(args(&["-g", "-j"]).is_err());
-        assert!(args(&["--frobnicate"]).is_err());
     }
 }

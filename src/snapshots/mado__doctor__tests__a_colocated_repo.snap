@@ -1,0 +1,13 @@
+---
+source: src/doctor.rs
+expression: "render(&Report\n{\n    repo: Some(&repo), jj: Ok(\"jj 0.41.0\".into()), git:\n    Ok(\"git version 2.56.1\".into()), flag: None, choice: Ok(Choice::Jj),\n    config: Some((\"~/.config/mado/config.toml\".into(), true)), guard: &policy,\n    warnings:\n    &[\"config: [keys.status]: move it under [git.keys.status] or [jj.keys.status]\".into()],\n})"
+---
+repo     /src/rujutsu
+jj       ⚠ 0.41.0   older than 0.48.0, the oldest tested; .jj/
+git      ✓ 2.56.1   colocated (.git beside .jj)
+backend  jj         auto: jj wins in a colocated repo · -g for git
+config   ~/.config/mado/config.toml
+guard    strict     mado guard shows what the git backend may do here
+
+warnings
+  ⚠ config: [keys.status]: move it under [git.keys.status] or [jj.keys.status]

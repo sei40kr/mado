@@ -1,6 +1,8 @@
 pub mod app;
+pub mod cli;
 pub mod config;
 pub mod detect;
+pub mod doctor;
 pub mod event;
 pub mod git;
 pub mod jj;

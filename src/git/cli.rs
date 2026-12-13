@@ -487,6 +487,15 @@ impl Git for GitCli {
     }
 }
 
+/// What `git --version` prints, or why git could not be run.
+pub fn version() -> Result<String, String> {
+    match spawn(Path::new("."), &["--version"], &[], None) {
+        Ok(out) if out.status == 0 => Ok(out.stdout.trim().to_string()),
+        Ok(out) => Err(out.stderr.trim().to_string()),
+        Err(e) => Err(format!("cannot run git: {e}")),
+    }
+}
+
 fn spawn(
     dir: &Path,
     args: &[&str],
