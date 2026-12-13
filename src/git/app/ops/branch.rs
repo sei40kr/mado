@@ -4,7 +4,7 @@
 //! the current branch and deleting an unmerged one confirm first, since work
 //! would be lost.
 
-use crate::git::op::{BranchVar, List, Name, Op, ResetMode, Rev, RevQuery, Variable};
+use crate::git::op::{self, BranchVar, List, Name, Op, ResetMode, Rev, RevQuery, Variable};
 use crate::ui::transient::{OpenMenu, TransientState};
 
 use super::super::command::Menu;
@@ -145,12 +145,20 @@ impl App {
     pub(in crate::git::app) fn branch_action(&mut self, action: BranchAction) {
         match action {
             BranchAction::Checkout => {
-                let revs = self.revs_at_point();
-                self.pick("Checkout", revs, |app, rev| {
+                let git = self.git.clone();
+                let picker = self.ref_picker("Checkout", |app, rev| {
                     if let Some(rev) = app.accept(Rev::parse(&rev)) {
                         app.run_op(format!("checkout {rev}"), Op::Checkout(rev));
                     }
                 });
+                self.input = Some(
+                    picker
+                        .crumbs(["Branch", "checkout"])
+                        .fallback("checks out the input as a rev")
+                        .preview(move |rev| {
+                            Some(git.command_line(&Op::Checkout(Rev::parse(rev).ok()?)))
+                        }),
+                );
             }
             BranchAction::CheckoutLocal => {
                 self.pick_local_branch("Checkout local branch", |app, branch| {
@@ -239,32 +247,62 @@ impl App {
         } else {
             "Create branch starting at"
         };
-        let starts = self.revs_at_point();
-        self.pick(prompt, starts, move |app, start| {
-            let Some(start) = app.accept(Rev::parse(&start)) else {
+        let picker = self.ref_picker(prompt, move |app, start| {
+            if let Some(start) = app.accept(Rev::parse(&start)) {
+                app.name_branch(start, checkout);
+            }
+        });
+        let picker = picker
+            .crumbs(["Branch", "new branch", "from"])
+            .fallback("starts at the input as a rev");
+        self.input = Some(picker);
+    }
+
+    /// Name a branch starting at `start`: the name is judged as it is
+    /// typed, and a bad or taken one keeps RET from creating it.
+    fn name_branch(&mut self, start: Rev, checkout: bool) {
+        let taken = self.git.list(List::LocalBranches);
+        let crumbs = ["Branch", "new branch", &format!("from {start}"), "name"].map(String::from);
+        let at = match self.git.rev_parse(&RevQuery::Short(start.clone())) {
+            Some(short) if short != start.as_str() => format!("{start} {short}"),
+            _ => start.to_string(),
+        };
+        let create = move |name: Name| Op::CreateBranch {
+            name,
+            start: Some(start.clone()),
+            checkout,
+        };
+        let git = self.git.clone();
+        let preview = create.clone();
+        let input = Input::plain("Name", move |app, name| {
+            let Some(name) = app.accept(op::branch_name(&name)) else {
                 return;
             };
-            let prompt = format!("Name for new branch (starting at {start})");
-            app.input = Some(Input::plain(prompt, move |app, name| {
-                let Some(name) = app.accept(Name::parse(&name)) else {
-                    return;
-                };
-                let desc = if checkout {
-                    format!("create+checkout {name}")
-                } else {
-                    format!("create branch {name}")
-                };
-                let start = Some(start);
-                app.run_op(
-                    desc,
-                    Op::CreateBranch {
-                        name,
-                        start,
-                        checkout,
-                    },
-                );
-            }));
+            let desc = if checkout {
+                format!("create+checkout {name}")
+            } else {
+                format!("create branch {name}")
+            };
+            app.run_op(desc, create(name));
         });
+        self.input = Some(
+            input
+                .crumbs(crumbs)
+                .placeholder("feat/search-ui")
+                .check(move |text| {
+                    if text.trim().is_empty() {
+                        return None;
+                    }
+                    Some(match op::branch_name(text) {
+                        Err(e) => Err(e.to_string()),
+                        Ok(name) if taken.iter().any(|b| b == name.as_str()) => {
+                            Err(format!("{name} already exists"))
+                        }
+                        Ok(name) => Ok(format!("{name} is free · starts at {at}")),
+                    })
+                })
+                .preview(move |text| Some(git.command_line(&preview(op::branch_name(text).ok()?)))),
+        );
     }
 
     fn reset_branch(&mut self, branch: Name, to: Rev) {
@@ -349,6 +387,7 @@ mod tests {
     use super::super::testing::answer;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use crate::git::app::App;
     use crate::git::app::tests::{keys, settle, status_app};
@@ -425,7 +464,11 @@ mod tests {
             let (mut app, fake, rx) = status_app();
             keys(&mut app, keys_);
             answer(&mut app, "def5678");
-            assert_eq!(prompt(&app), "Name for new branch (starting at def5678)");
+            assert_eq!(prompt(&app), "Name");
+            assert_eq!(
+                app.input.as_ref().unwrap().state.crumbs,
+                ["Branch", "new branch", "from def5678", "name"]
+            );
             answer(&mut app, "topic");
             settle(&mut app, &rx);
             assert_eq!(
@@ -437,6 +480,63 @@ mod tests {
                 }]
             );
         }
+    }
+
+    #[test]
+    fn a_bad_or_taken_branch_name_keeps_ret_from_creating() {
+        let enter = || KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        for (typed, verdict) in [
+            ("main", Err("main already exists")),
+            ("a..b", Err("a branch name cannot contain '..'")),
+            ("feat/x", Ok("feat/x is free · starts at main a1b2c3d")),
+        ] {
+            let (mut app, fake, rx) = status_app();
+            fake.set_list(List::LocalBranches, &["main"]);
+            fake.set_rev(RevQuery::Short(rev("main")), "a1b2c3d");
+            keys(&mut app, "bc");
+            answer(&mut app, "main");
+            keys(&mut app, typed);
+            let state = &app.input.as_ref().unwrap().state;
+            let verdict = verdict.map(String::from).map_err(String::from);
+            assert_eq!(state.check, Some(verdict.clone()), "{typed}");
+            if verdict.is_ok() {
+                assert_eq!(
+                    state.preview.as_deref(),
+                    Some("git checkout -b feat/x main")
+                );
+            }
+            app.on_key(enter());
+            if verdict.is_ok() {
+                settle(&mut app, &rx);
+                assert_eq!(fake.ops().len(), 1, "{typed}");
+            } else {
+                assert!(app.input.is_some(), "RET is refused for {typed}");
+                assert!(fake.ops().is_empty(), "{typed}");
+            }
+        }
+    }
+
+    #[test]
+    fn checkout_previews_the_selection_and_falls_back_to_the_input() {
+        let (mut app, fake, rx) = status_app();
+        fake.set_refs(vec![crate::git::types::RefEntry {
+            kind: crate::git::types::RefKind::LocalBranch,
+            name: "topic".into(),
+            hash: String::new(),
+            subject: String::new(),
+            upstream: String::new(),
+            track: String::new(),
+            is_head: false,
+            date: String::new(),
+        }]);
+        keys(&mut app, "bb");
+        let preview = |app: &App| app.input.as_ref().unwrap().state.preview.clone();
+        assert_eq!(preview(&app).as_deref(), Some("git checkout topic"));
+        keys(&mut app, "HEAD~2");
+        assert_eq!(preview(&app).as_deref(), Some("git checkout HEAD~2"));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        settle(&mut app, &rx);
+        assert_eq!(fake.ops(), vec![Op::Checkout(rev("HEAD~2"))]);
     }
 
     /// `main` is two commits ahead of where it forked from `origin/main`.

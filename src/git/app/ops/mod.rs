@@ -26,9 +26,10 @@ pub(super) mod worktree;
 use crate::git::op::{
     CherryPick, Commit, CommitKind, List, Merge, Name, Op, Rev, Revert, StashOp, TagOp,
 };
-use crate::git::types::RepoState;
+use crate::git::types::{LogEntry, RepoState};
 use crate::ui::transient::TransientState;
 
+use super::build;
 use super::command::Menu;
 use super::menu::{self, CommitAction, TransientAction};
 use super::section::SectionValue;
@@ -211,6 +212,35 @@ impl App {
             return;
         }
         self.input = Some(Input::strict_picker(prompt, candidates, on_submit));
+    }
+
+    /// A picker over every branch, remote branch and tag, grouped and
+    /// dated, the commit at point pinned first.
+    pub(super) fn ref_picker(
+        &self,
+        prompt: impl Into<String>,
+        on_submit: impl FnOnce(&mut App, String) + 'static,
+    ) -> Input {
+        let refs = self.git.refs().unwrap_or_default();
+        let at_point = self.commit_at_point();
+        let candidates = build::ref_candidates(&self.theme, &refs, at_point.as_ref());
+        Input::picker(prompt, candidates, on_submit)
+    }
+
+    /// The commit at point, with its subject and date when the log or the
+    /// status buffer lists it.
+    fn commit_at_point(&self) -> Option<LogEntry> {
+        let SectionValue::Commit { hash } = self.value_at_point() else {
+            return None;
+        };
+        let log = self.buffers.last().and_then(|b| b.log.as_ref());
+        let listed = log.map(|l| &l.entries[..]).into_iter();
+        let recent = self.snapshot.as_ref().map(|s| &s.recent[..]).into_iter();
+        let found = listed.chain(recent).flatten().find(|e| e.hash == hash);
+        Some(found.cloned().unwrap_or(LogEntry {
+            hash,
+            ..LogEntry::default()
+        }))
     }
 
     /// Branches, with the commit at point first: pickers default to what

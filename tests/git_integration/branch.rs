@@ -1,5 +1,5 @@
 use mado::git::Git;
-use mado::git::op::Op;
+use mado::git::op::{self, Name, Op};
 
 use crate::common::{forked, linear, name, rev};
 
@@ -105,4 +105,23 @@ fn delete_branch_refuses_unmerged_work_unless_forced() {
 
     repo.run_ok(&delete(true));
     assert!(!repo.resolves("refs/heads/topic"));
+}
+
+#[test]
+fn branch_names_are_judged_as_git_judges_them() {
+    let repo = linear();
+    let names = [
+        "feat/x", "fix-1.2", "a.b/c", "x@y", "v1", "a..b", "a~1", "a^", "a:b", "a?", "a*", "a[b",
+        "a\\b", "a@{1}", "a//b", "HEAD", "@", "/a", "a/", "a.", ".a", "a/.b", "a.lock", "a.lock/b",
+    ];
+    for name in names {
+        // Each name is valid as a `Name`; only git's ref rules tell them apart.
+        let create = Op::CreateBranch {
+            name: Name::parse(name).unwrap(),
+            start: None,
+            checkout: false,
+        };
+        let created = repo.run(&create).status == 0;
+        assert_eq!(op::branch_name(name).is_ok(), created, "{name}");
+    }
 }

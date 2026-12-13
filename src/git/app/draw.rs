@@ -414,6 +414,78 @@ mod tests {
         );
     }
 
+    /// The refs the design canvas's checkout picker lists.
+    fn canvas_refs() -> Vec<crate::git::types::RefEntry> {
+        use crate::git::types::{RefEntry, RefKind};
+        let branch = |kind, name: &str, upstream: &str, track: &str, date: &str| RefEntry {
+            kind,
+            name: name.into(),
+            upstream: upstream.into(),
+            track: track.into(),
+            date: date.into(),
+            hash: String::new(),
+            subject: String::new(),
+            is_head: false,
+        };
+        use RefKind::{LocalBranch, RemoteBranch, Tag};
+        vec![
+            branch(LocalBranch, "feat/pick-ui", "", "", "5 days ago"),
+            branch(
+                LocalBranch,
+                "feat/picker",
+                "origin/feat/picker",
+                "[ahead 1]",
+                "3 days ago",
+            ),
+            branch(
+                LocalBranch,
+                "main",
+                "origin/main",
+                "[ahead 2]",
+                "2 hours ago",
+            ),
+            branch(RemoteBranch, "origin/feat/picker", "", "", "3 days ago"),
+            branch(
+                RemoteBranch,
+                "origin/fix/perf-picker",
+                "",
+                "",
+                "2 weeks ago",
+            ),
+            branch(RemoteBranch, "origin/main", "", "", "1 day ago"),
+            branch(Tag, "v0.1.0", "", "", "1 week ago"),
+        ]
+    }
+
+    #[test]
+    fn checkout_picker_as_the_canvas_draws_it() {
+        let (mut app, fake, rx) = app();
+        fake.set_snapshot(canvas_snapshot());
+        canvas_status(&mut app, &rx);
+        fake.set_refs(canvas_refs());
+        goto(&mut app, "9f8e7d6");
+        crate::git::app::tests::keys(&mut app, "bbfepi");
+        insta::assert_snapshot!(render_at(&mut app, 80, 30));
+    }
+
+    #[test]
+    fn new_branch_prompt_as_the_canvas_draws_it() {
+        use crate::git::op::{Rev, RevQuery};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut app, fake, rx) = app();
+        fake.set_snapshot(canvas_snapshot());
+        canvas_status(&mut app, &rx);
+        fake.set_refs(canvas_refs());
+        fake.set_rev(RevQuery::Short(Rev::parse("main").unwrap()), "a1b2c3d");
+        crate::git::app::tests::keys(&mut app, "bcmain");
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.input.as_ref().unwrap().state.text.is_empty());
+        let placeholder = render_at(&mut app, 80, 30);
+        assert!(format!("{placeholder:?}").contains("feat/search-ui"));
+        crate::git::app::tests::keys(&mut app, "feat/search-ui");
+        insta::assert_snapshot!(render_at(&mut app, 80, 30));
+    }
+
     #[test]
     fn hints_name_what_the_keys_do_at_point() {
         let (mut app, fake, rx) = app();

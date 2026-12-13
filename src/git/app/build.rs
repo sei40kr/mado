@@ -18,6 +18,7 @@ use crate::git::types::{
 };
 use crate::theme::Theme;
 use crate::ui::diff::{self, hunk_header, hunk_lines, path_spans};
+use crate::ui::input::Candidate;
 
 fn heading_style() -> Style {
     Style::new().add_modifier(Modifier::BOLD)
@@ -674,6 +675,56 @@ fn pad_start(s: &str, cols: usize) -> String {
     }
 }
 
+/// What a ref picker lists: the commit at point pinned first, then local
+/// branches with their upstream and how far they are ahead and behind it,
+/// remote branches and tags, each with its age.
+pub fn ref_candidates(t: &Theme, refs: &[RefEntry], at_point: Option<&LogEntry>) -> Vec<Candidate> {
+    let dim = Style::new().dim();
+    let mut out = Vec::new();
+    if let Some(e) = at_point {
+        let meta = match e.subject.as_str() {
+            "" => "detached".to_string(),
+            subject => format!("detached · {subject}"),
+        };
+        out.push(Candidate {
+            meta: Line::from(Span::styled(meta, dim)),
+            date: short_age(&e.date),
+            pinned: true,
+            ..Candidate::new(e.hash.clone())
+        });
+    }
+    for r in refs {
+        let (group, meta) = match r.kind {
+            RefKind::LocalBranch if r.upstream.is_empty() => {
+                ("Local", Line::from(Span::styled("no upstream", dim)))
+            }
+            RefKind::LocalBranch => {
+                let (ahead, behind) = crate::git::parse::ahead_behind(&r.track);
+                let mut spans = vec![chip(&r.upstream, t.branch_remote, t.chip_remote_bg)];
+                for (arrow, n) in [("↑", ahead), ("↓", behind)] {
+                    if n > 0 {
+                        spans.push(Span::raw(" "));
+                        spans.push(Span::styled(
+                            format!("{arrow}{n}"),
+                            Style::new().fg(t.warning),
+                        ));
+                    }
+                }
+                ("Local", Line::from(spans))
+            }
+            RefKind::RemoteBranch => ("Remote", Line::default()),
+            RefKind::Tag => ("Tags", Line::default()),
+        };
+        out.push(Candidate {
+            group: Some(group.into()),
+            meta,
+            date: short_age(&r.date),
+            ..Candidate::new(r.name.clone())
+        });
+    }
+    out
+}
+
 /// Turn git's `%D` decorations, read with full refnames ("HEAD ->
 /// refs/heads/main, refs/remotes/origin/x, tag: refs/tags/v1"), into chips,
 /// each followed by a space: local branches, remote-tracking branches and
@@ -1102,6 +1153,39 @@ mod tests {
         // The join after s2 runs on under it, folded or not.
         let join = root.children[1].folded_body[0].to_string();
         assert_eq!(join.trim_end(), "├─╯");
+    }
+
+    #[test]
+    fn ref_candidates_show_the_upstream_as_a_remote_chip() {
+        let t = Theme::preset("tokyo-night").unwrap();
+        let local = RefEntry {
+            kind: RefKind::LocalBranch,
+            name: "feat/picker".into(),
+            hash: String::new(),
+            subject: String::new(),
+            upstream: "origin/feat/picker".into(),
+            track: "[ahead 1, behind 2]".into(),
+            is_head: false,
+            date: "3 days ago".into(),
+        };
+        let at_point = LogEntry {
+            date: "1 day ago".into(),
+            ..entry("4e5d6f7", "", "fuzzy")
+        };
+        let c = ref_candidates(&t, &[local], Some(&at_point));
+        assert!(c[0].pinned);
+        assert_eq!(c[0].meta.to_string(), "detached · fuzzy");
+        assert_eq!(
+            (c[1].group.as_deref(), c[1].date.as_str()),
+            (Some("Local"), "3d")
+        );
+        assert_eq!(c[1].meta.to_string(), " origin/feat/picker  ↑1 ↓2");
+        let chip = &c[1].meta.spans[0];
+        assert_eq!(
+            (chip.style.fg, chip.style.bg),
+            (Some(t.branch_remote), Some(t.chip_remote_bg))
+        );
+        assert_eq!(c[1].meta.spans[2].style.fg, Some(t.warning));
     }
 
     #[test]

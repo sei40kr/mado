@@ -86,6 +86,40 @@ value!(
     KeyId, "key id", spaces: false
 );
 
+/// A new branch's name, refused where `git check-ref-format --branch`
+/// would refuse it, so a bad name is caught as it is typed.
+pub fn branch_name(s: &str) -> Result<Name, Invalid> {
+    let name = Name::parse(s)?;
+    let s = name.as_str();
+    let cannot = |what: &str| Err(Invalid(format!("a branch name cannot {what}")));
+    if let Some(c) = s.chars().find(|c| "~^:?*[\\".contains(*c)) {
+        return cannot(&format!("contain '{c}'"));
+    }
+    for bad in ["..", "@{", "//"] {
+        if s.contains(bad) {
+            return cannot(&format!("contain '{bad}'"));
+        }
+    }
+    if s == "HEAD" {
+        return cannot("be 'HEAD'");
+    }
+    if s.starts_with('/') || s.ends_with('/') {
+        return cannot("start or end with '/'");
+    }
+    if s.ends_with('.') {
+        return cannot("end with '.'");
+    }
+    for part in s.split('/') {
+        if part.starts_with('.') {
+            return cannot("have a part starting with '.'");
+        }
+        if part.ends_with(".lock") {
+            return cannot("have a part ending with '.lock'");
+        }
+    }
+    Ok(name)
+}
+
 impl Rev {
     pub fn head() -> Self {
         Self("HEAD".into())
@@ -749,6 +783,41 @@ mod tests {
         assert!(Name::parse("a b").is_err());
         assert_eq!(Location::parse("../a dir").unwrap().as_str(), "../a dir");
         assert!(Location::parse("-x").is_err());
+    }
+
+    #[test]
+    fn branch_names_follow_check_ref_format() {
+        // `@` alone is only refused as a whole refname, not after refs/heads/.
+        for ok in ["feat/x", "fix-1.2", "a.b/c", "Ünïcode", "x@y", "v1", "@"] {
+            assert_eq!(branch_name(ok).map(|n| n.to_string()), Ok(ok.to_string()));
+        }
+        for (bad, why) in [
+            ("a..b", "contain '..'"),
+            ("a~1", "contain '~'"),
+            ("a^", "contain '^'"),
+            ("a:b", "contain ':'"),
+            ("a?", "contain '?'"),
+            ("a*", "contain '*'"),
+            ("a[b", "contain '['"),
+            ("a\\b", "contain '\\'"),
+            ("a@{1}", "contain '@{'"),
+            ("a//b", "contain '//'"),
+            ("HEAD", "be 'HEAD'"),
+            ("/a", "start or end with '/'"),
+            ("a/", "start or end with '/'"),
+            ("a.", "end with '.'"),
+            (".a", "have a part starting with '.'"),
+            ("a/.b", "have a part starting with '.'"),
+            ("a.lock", "have a part ending with '.lock'"),
+            ("a.lock/b", "have a part ending with '.lock'"),
+        ] {
+            let err = branch_name(bad).unwrap_err().to_string();
+            assert_eq!(err, format!("a branch name cannot {why}"), "{bad}");
+        }
+        // What `Name` already refuses.
+        assert!(branch_name("-x").is_err());
+        assert!(branch_name("a b").is_err());
+        assert!(branch_name("").is_err());
     }
 
     #[test]

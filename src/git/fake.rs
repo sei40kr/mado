@@ -31,6 +31,7 @@ pub struct FakeGit {
     unmerged: Mutex<bool>,
     log: Mutex<Vec<LogEntry>>,
     details: Mutex<CommitDetails>,
+    refs: Mutex<Vec<RefEntry>>,
 }
 
 impl FakeGit {
@@ -87,6 +88,10 @@ impl FakeGit {
         *self.merge_base.lock().unwrap() = Some(base.into());
     }
 
+    pub fn set_refs(&self, refs: Vec<RefEntry>) {
+        *self.refs.lock().unwrap() = refs;
+    }
+
     /// Answer every log query with `entries`.
     pub fn set_log(&self, entries: Vec<LogEntry>) {
         *self.log.lock().unwrap() = entries;
@@ -133,7 +138,7 @@ impl Git for FakeGit {
         Ok(RevisionView::default())
     }
     fn refs(&self) -> Result<Vec<RefEntry>, GitError> {
-        Ok(Vec::new())
+        Ok(self.refs.lock().unwrap().clone())
     }
     fn list(&self, list: List) -> Vec<String> {
         self.lists
