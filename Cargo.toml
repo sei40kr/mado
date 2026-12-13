@@ -1,0 +1,11 @@
+[package]
+name = "mado"
+version = "0.1.0"
+edition = "2024"
+description = "A Magit-style TUI for git and jj"
+license = "MIT"
+
+[dependencies]
+
+[dev-dependencies]
+insta = "1.49.0"
