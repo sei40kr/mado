@@ -1,0 +1,22 @@
+---
+source: src/jj/app/draw.rs
+expression: render(&mut app)
+---
+"Working copy : wcchange abcd1234 wip                                    "
+"Parent       : parent abcd1234 first change                             "
+"                                                                        "
+"Working copy changes (1)                                                "
+"modified   a.txt                                                        "
+"@@ -1,1 +1,2 @@                                                         "
+" hello                                                                  "
+"+world                                                                  "
+"                                                                        "
+"┌ Log ─────────────────────────────────────────────────────────────────┐"
+"│Arguments                                                             │"
+"│ -n  -n                        Limit number of revisions              │"
+"│Actions                                                               │"
+"│ l   Log the default revset                                           │"
+"│ a   Log all revisions                                                │"
+"│ o   Log another revset                                               │"
+"└──────────────────────────────────────────────────────────────────────┘"
+" mado:                                                                  "

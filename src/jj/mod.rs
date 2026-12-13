@@ -1,8 +1,10 @@
 //! The jj layer. `op` says *what* the app wants in jj's vocabulary, `Jj` is
 //! the port the app talks to, and `cli` is the one adapter: it translates
 //! each operation into a `jj` command line and shells out. `parse` and
-//! `types` are the pure data side the adapter and the UI share.
+//! `types` are the pure data side the adapter and the UI share. `app` is the
+//! jj backend's buffers, commands and ops on top of the UI kernel.
 
+pub mod app;
 pub mod cli;
 pub mod op;
 pub mod parse;
