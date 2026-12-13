@@ -273,7 +273,8 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
                         out.push(Line::from(vec![
                             Span::raw(" "),
                             Span::styled(format!("{key:<4}"), Style::new().fg(t.key)),
-                            Span::styled(format!("{label:<26}"), style),
+                            // A long label still keeps a space before its description.
+                            Span::styled(format!("{label:<25} "), style),
                             Span::raw(desc.to_string()),
                         ]));
                     }
@@ -294,7 +295,7 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
                         out.push(Line::from(vec![
                             Span::raw(" "),
                             Span::styled(format!("{key:<4}"), Style::new().fg(t.key)),
-                            Span::styled(format!("{text:<26}"), style),
+                            Span::styled(format!("{text:<25} "), style),
                             Span::raw(desc.to_string()),
                         ]));
                     }
