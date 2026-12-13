@@ -204,7 +204,7 @@ mod tests {
         assert!(fake.calls().is_empty());
 
         let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
-        app.update(AppEvent::Key(y));
+        app.on_key(y);
         settle(&mut app, &rx);
         assert_eq!(fake.calls(), vec![Call::Tag(TagOp::Delete(v1()))]);
     }

@@ -61,6 +61,13 @@ theme! {
     log_author:      Color::Blue     => "log-author",        // log margin author
     log_date:        Color::Gray     => "log-date",          // log margin date
     op_id:           Color::Yellow   => "op-id",             // operation ids
+    hash:            Color::Yellow   => "hash",              // git commit / stash ids
+    branch:          Color::Cyan     => "branch",            // git local branch / HEAD
+    branch_remote:   Color::Green    => "branch-remote",     // git remote-tracking branch
+    upstream:        Color::Green    => "upstream",          // git upstream in the status header
+    repo_state:      Color::Red      => "repo-state",        // "merging" etc.
+    untracked:       Color::Magenta  => "untracked",
+    todo_action:     Color::Magenta  => "todo-action",       // rebase todo verbs
     // Diffs
     hunk_header:     Color::Cyan     => "hunk-header",
     hunk_header_bg:  Color::Reset    => "hunk-header-bg",
@@ -70,7 +77,8 @@ theme! {
     diff_remove_bg:  Color::Reset    => "diff-remove-bg",
     // Chrome
     cursor_bg:       Color::DarkGray => "cursor-bg",
-    search_match:    Color::Yellow   => "search-match",   // bg of matched text
+    search_match_bg: Color::Magenta  => "search-match-bg",   // bg of matched text
+    search_match_fg: Color::LightCyan => "search-match-fg",  // fg of matched text
     bar_bg:          Color::Black    => "bar-bg",
     bar_fg:          Color::Gray     => "bar-fg",
     message:         Color::Cyan     => "message",

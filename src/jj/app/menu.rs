@@ -215,7 +215,7 @@ macro_rules! destination_items {
                 desc: "Place onto",
                 set: |c, t| c.$f.set_onto(t),
                 shown: |c| c.$f.onto.as_ref().map(ToString::to_string),
-                revision: true,
+                picker: true,
             },
             Item::Arg {
                 key: "-A",
@@ -223,7 +223,7 @@ macro_rules! destination_items {
                 desc: "Insert after",
                 set: |c, t| c.$f.set_after(t),
                 shown: |c| c.$f.after.as_ref().map(ToString::to_string),
-                revision: true,
+                picker: true,
             },
             Item::Arg {
                 key: "-B",
@@ -231,7 +231,7 @@ macro_rules! destination_items {
                 desc: "Insert before",
                 set: |c, t| c.$f.set_before(t),
                 shown: |c| c.$f.before.as_ref().map(ToString::to_string),
-                revision: true,
+                picker: true,
             },
         ]
     };
@@ -266,7 +266,7 @@ pub static SQUASH: MenuDef<SquashChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.from.as_ref().map(ToString::to_string),
-                    revision: true,
+                    picker: true,
                 },
                 Item::Arg {
                     key: "-t",
@@ -277,7 +277,7 @@ pub static SQUASH: MenuDef<SquashChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.into.as_ref().map(ToString::to_string),
-                    revision: true,
+                    picker: true,
                 },
                 Item::Switch {
                     key: "-i",
@@ -295,7 +295,7 @@ pub static SQUASH: MenuDef<SquashChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.tool.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Arg {
                     key: "--",
@@ -306,7 +306,7 @@ pub static SQUASH: MenuDef<SquashChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.fileset.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Switch {
                     key: "-k",
@@ -605,7 +605,7 @@ pub static LOG: MenuDef<LogChoices> = MenuDef {
                     Ok(())
                 },
                 shown: |c| c.limit.map(|n| n.to_string()),
-                revision: false,
+                picker: false,
             }],
         },
         Group {
@@ -667,7 +667,7 @@ pub static RESTORE: MenuDef<RestoreChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.from.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Arg {
                     key: "-t",
@@ -678,7 +678,7 @@ pub static RESTORE: MenuDef<RestoreChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.into.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Switch {
                     key: "-d",
@@ -708,7 +708,7 @@ pub static RESTORE: MenuDef<RestoreChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.tool.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Arg {
                     key: "--",
@@ -719,7 +719,7 @@ pub static RESTORE: MenuDef<RestoreChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.fileset.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
             ],
         },
@@ -771,7 +771,7 @@ pub static DIFF: MenuDef<DiffChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.revisions.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Arg {
                     key: "-f",
@@ -782,7 +782,7 @@ pub static DIFF: MenuDef<DiffChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.from.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Arg {
                     key: "-t",
@@ -793,7 +793,7 @@ pub static DIFF: MenuDef<DiffChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.to.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Arg {
                     key: "--",
@@ -804,7 +804,7 @@ pub static DIFF: MenuDef<DiffChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.fileset.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
             ],
         },
@@ -852,7 +852,7 @@ pub static DIFF: MenuDef<DiffChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.context.map(|n| n.to_string()),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Switch {
                     key: "-b",
@@ -901,7 +901,7 @@ pub static REVERT: MenuDef<RevertChoices> = MenuDef {
                     Ok(())
                 },
                 shown: |c| c.revisions.as_ref().map(ToString::to_string),
-                revision: true,
+                picker: true,
             }],
         },
         Group {
@@ -940,7 +940,7 @@ pub static METAEDIT: MenuDef<MetaeditChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.revisions.as_ref().map(ToString::to_string),
-                    revision: true,
+                    picker: true,
                 },
                 Item::Arg {
                     key: "-a",
@@ -951,7 +951,7 @@ pub static METAEDIT: MenuDef<MetaeditChoices> = MenuDef {
                         Ok(())
                     },
                     shown: |c| c.options.author.as_ref().map(ToString::to_string),
-                    revision: false,
+                    picker: false,
                 },
                 Item::Switch {
                     key: "-u",
@@ -1078,7 +1078,7 @@ mod tests {
             TransientResult::Prompt {
                 key: "-n",
                 desc: "Limit number of revisions",
-                revision: false,
+                picker: false,
             }
         );
         st.set_value("-n", "50").unwrap();
@@ -1156,7 +1156,7 @@ mod tests {
         st.on_key(&key('-'));
         assert!(matches!(
             st.on_key(&key('r')),
-            TransientResult::Prompt { revision: true, .. }
+            TransientResult::Prompt { picker: true, .. }
         ));
     }
 }

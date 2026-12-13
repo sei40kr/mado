@@ -11,7 +11,7 @@ use crate::ui::keymap::{KeyPress, Lookup, normalize};
 use super::{App, BufferKind, Input, PendingAction};
 
 impl App {
-    pub(super) fn on_key(&mut self, ev: KeyEvent) {
+    pub fn on_key(&mut self, ev: KeyEvent) {
         if ev.kind != KeyEventKind::Press {
             return;
         }
@@ -71,11 +71,7 @@ impl App {
                 TransientResult::Unbound => {
                     self.message = Some("key not bound in this menu".into());
                 }
-                TransientResult::Prompt {
-                    key,
-                    desc,
-                    revision,
-                } => {
+                TransientResult::Prompt { key, desc, picker } => {
                     // Prompt for the value over the still-open transient; the
                     // submit callback hands it back to the menu to parse.
                     // An empty answer clears the value.
@@ -86,7 +82,7 @@ impl App {
                             app.message = Some(e);
                         }
                     };
-                    let input = if revision {
+                    let input = if picker {
                         let candidates = rev_candidates(self.snapshot.as_ref())
                             .iter()
                             .map(ToString::to_string)
@@ -97,6 +93,8 @@ impl App {
                     };
                     self.input = Some(input.allow_empty());
                 }
+                // jj's menus have no variable items.
+                TransientResult::Variable { .. } => {}
                 TransientResult::Invoke(action) => {
                     self.transient = None;
                     self.invoke_transient(action);

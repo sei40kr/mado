@@ -30,21 +30,58 @@ pub enum Item<S: 'static, A: 'static> {
         desc: &'static str,
         set: fn(&mut S, &str) -> Result<(), String>,
         shown: fn(&S) -> Option<String>,
-        /// Prompt with the revision picker. Its RET never submits empty
-        /// text, so selecting the arg again clears it instead.
-        revision: bool,
+        /// Prompt with a picker whose candidates the backend supplies. Its
+        /// RET never submits empty text, so selecting the arg again while
+        /// set clears it instead.
+        picker: bool,
     },
     Action {
         key: &'static str,
         desc: &'static str,
         build: fn(&S) -> A,
     },
+    /// A setting stored outside the menu (a git config variable): shows its
+    /// current value, and selecting it hands `edit`'s action to the backend
+    /// while the menu stays open. The backend writes the setting, re-reads
+    /// it and stores it back through `OpenMenu::set_value`.
+    Variable {
+        key: &'static str,
+        /// `None` hides the item (a branch variable while not on a branch).
+        view: fn(&S) -> Option<VariableView>,
+        edit: fn(&S) -> A,
+        /// Store a re-read value; empty means unset.
+        set: fn(&mut S, &str),
+    },
+}
+
+/// What a `Variable` item shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariableView {
+    pub name: String,
+    /// `None` while unset.
+    pub value: Option<String>,
+    /// A closed set of values, rendered inline with the current one lit.
+    pub choices: Vec<String>,
+    /// What applies while unset (`pull.rebase:true`, `default:false`),
+    /// rendered after the choices.
+    pub fallback: Option<String>,
 }
 
 impl<S, A> Item<S, A> {
     fn key(&self) -> &'static str {
         match self {
-            Item::Switch { key, .. } | Item::Arg { key, .. } | Item::Action { key, .. } => key,
+            Item::Switch { key, .. }
+            | Item::Arg { key, .. }
+            | Item::Action { key, .. }
+            | Item::Variable { key, .. } => key,
+        }
+    }
+
+    /// Scoped variables without a scope are hidden, and so unbound.
+    fn visible(&self, choices: &S) -> bool {
+        match self {
+            Item::Variable { view, .. } => view(choices).is_some(),
+            _ => true,
         }
     }
 }
@@ -69,8 +106,11 @@ pub enum TransientResult<A> {
     Prompt {
         key: &'static str,
         desc: &'static str,
-        revision: bool,
+        picker: bool,
     },
+    /// Edit the `Variable` item with this key as `action` says; the menu
+    /// stays open and the re-read value comes back through `set_value`.
+    Variable { key: &'static str, action: A },
     /// Run this action; menu closes.
     Invoke(A),
     /// Close without running anything.
@@ -101,17 +141,32 @@ pub struct TransientState<S: 'static, A: 'static> {
 
 impl<S: Default + 'static, A: 'static> TransientState<S, A> {
     pub fn new(def: &'static MenuDef<S, A>) -> Self {
-        Self {
-            def,
-            choices: S::default(),
-            pending: String::new(),
-        }
+        Self::with_choices(def, S::default())
     }
 }
 
 impl<S: 'static, A: 'static> TransientState<S, A> {
-    fn items(&self) -> impl Iterator<Item = &'static Item<S, A>> + use<S, A> {
-        self.def.groups.iter().flat_map(|g| g.items.iter())
+    /// Open with choices the backend prepared (a scope, loaded variables).
+    pub fn with_choices(def: &'static MenuDef<S, A>, choices: S) -> Self {
+        Self {
+            def,
+            choices,
+            pending: String::new(),
+        }
+    }
+
+    fn items(&self) -> impl Iterator<Item = &'static Item<S, A>> + '_ {
+        self.def
+            .groups
+            .iter()
+            .flat_map(|g| g.items.iter())
+            .filter(|i| i.visible(&self.choices))
+    }
+
+    /// The visible item bound to `key`; returned on its own so the caller
+    /// can mutate the choices afterwards.
+    fn item(&self, key: &str) -> Option<&'static Item<S, A>> {
+        self.items().find(|i| i.key() == key)
     }
 }
 
@@ -135,7 +190,7 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
         };
         self.pending.push(c);
 
-        if let Some(item) = self.items().find(|i| i.key() == self.pending) {
+        if let Some(item) = self.item(&self.pending) {
             self.pending.clear();
             match item {
                 Item::Switch { toggle, .. } => {
@@ -143,26 +198,27 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
                     TransientResult::Consumed
                 }
                 Item::Arg {
-                    revision: true,
+                    picker: true,
                     set,
                     shown,
                     ..
                 } if shown(&self.choices).is_some() => {
-                    // Clearing parses "", which every revision arg accepts.
+                    // Clearing parses "", which every picker arg accepts.
                     let _ = set(&mut self.choices, "");
                     TransientResult::Consumed
                 }
                 Item::Arg {
-                    key,
-                    desc,
-                    revision,
-                    ..
+                    key, desc, picker, ..
                 } => TransientResult::Prompt {
                     key,
                     desc,
-                    revision: *revision,
+                    picker: *picker,
                 },
                 Item::Action { build, .. } => TransientResult::Invoke(build(&self.choices)),
+                Item::Variable { key, edit, .. } => TransientResult::Variable {
+                    key,
+                    action: edit(&self.choices),
+                },
             }
         } else if self.items().any(|i| i.key().starts_with(&self.pending)) {
             TransientResult::Consumed
@@ -173,8 +229,12 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
     }
 
     fn set_value(&mut self, key: &str, text: &str) -> Result<(), String> {
-        match self.items().find(|i| i.key() == key) {
+        match self.item(key) {
             Some(Item::Arg { set, .. }) => set(&mut self.choices, text.trim()),
+            Some(Item::Variable { set, .. }) => {
+                set(&mut self.choices, text.trim());
+                Ok(())
+            }
             _ => Err(format!("{key} takes no value")),
         }
     }
@@ -182,11 +242,21 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
     fn render_lines(&self, t: &Theme) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         for group in self.def.groups {
+            // A group can lose all its items (scoped variables without a
+            // scope); drop its title too.
+            let items: Vec<&Item<S, A>> = group
+                .items
+                .iter()
+                .filter(|i| i.visible(&self.choices))
+                .collect();
+            if items.is_empty() {
+                continue;
+            }
             out.push(Line::from(Span::styled(
                 group.title.to_string(),
                 Style::new().fg(t.menu_title).add_modifier(Modifier::BOLD),
             )));
-            for item in group.items {
+            for item in items {
                 match item {
                     Item::Switch {
                         key,
@@ -235,11 +305,50 @@ impl<S: 'static, A: 'static> OpenMenu<A> for TransientState<S, A> {
                             Span::raw(desc.to_string()),
                         ]));
                     }
+                    Item::Variable { key, view, .. } => {
+                        if let Some(view) = view(&self.choices) {
+                            out.push(variable_line(t, key, &view));
+                        }
+                    }
                 }
             }
         }
         out
     }
+}
+
+/// `key name value`, or for a closed set every choice inline with the
+/// current one lit (`[true|false|default:false]`).
+fn variable_line(t: &Theme, key: &str, v: &VariableView) -> Line<'static> {
+    let on = Style::new().fg(t.transient_argument).bold();
+    let off = Style::new().dim();
+    let mut spans = vec![
+        Span::raw(" "),
+        Span::styled(format!("{key:<4}"), Style::new().fg(t.key)),
+        Span::raw(format!("{:<32}", v.name)),
+    ];
+    if v.choices.is_empty() {
+        spans.push(match &v.value {
+            Some(value) => Span::styled(value.clone(), on),
+            None => Span::styled("unset".to_string(), off),
+        });
+        return Line::from(spans);
+    }
+    spans.push(Span::styled("[".to_string(), off));
+    for (i, choice) in v.choices.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("|".to_string(), off));
+        }
+        let lit = v.value.as_ref() == Some(choice);
+        spans.push(Span::styled(choice.clone(), if lit { on } else { off }));
+    }
+    if let Some(fallback) = &v.fallback {
+        spans.push(Span::styled("|".to_string(), off));
+        let lit = v.value.is_none();
+        spans.push(Span::styled(fallback.clone(), if lit { on } else { off }));
+    }
+    spans.push(Span::styled("]".to_string(), off));
+    Line::from(spans)
 }
 
 #[cfg(test)]
@@ -293,6 +402,48 @@ mod tests {
         let mut st = TransientState::new(&MENU);
         assert_eq!(st.on_key(&key('z')), TransientResult::Unbound);
         assert!(st.pending.is_empty());
+    }
+
+    /// A variable item hidden while its scope (the `Option`) is unset.
+    static VARS: MenuDef<Option<String>, &'static str> = MenuDef {
+        title: "Vars",
+        groups: &[Group {
+            title: "Configure",
+            items: &[Item::Variable {
+                key: "r",
+                view: |scope| {
+                    Some(VariableView {
+                        name: format!("branch.{}.rebase", scope.as_ref()?),
+                        value: Some("true".into()),
+                        choices: vec!["true".into(), "false".into()],
+                        fallback: Some("default:false".into()),
+                    })
+                },
+                edit: |_| "edit",
+                set: |_, _| {},
+            }],
+        }],
+    };
+
+    #[test]
+    fn variables_hide_without_scope_and_edit_with_one() {
+        let mut st = TransientState::new(&VARS);
+        assert!(st.render_lines(&Theme::default()).is_empty());
+        assert_eq!(st.on_key(&key('r')), TransientResult::Unbound);
+
+        let mut st = TransientState::with_choices(&VARS, Some("main".into()));
+        assert_eq!(
+            st.on_key(&key('r')),
+            TransientResult::Variable {
+                key: "r",
+                action: "edit"
+            }
+        );
+        let lines = st.render_lines(&Theme::default());
+        assert_eq!(
+            lines[1].to_string().trim_end(),
+            " r   branch.main.rebase              [true|false|default:false]"
+        );
     }
 
     #[test]

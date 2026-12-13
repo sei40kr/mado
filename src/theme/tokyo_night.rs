@@ -44,6 +44,13 @@ pub(super) fn build() -> Theme {
         log_author: orange,
         log_date: blue,
         op_id: blue,
+        hash: base1,
+        branch: cyan,
+        branch_remote: green,
+        upstream: green,
+        repo_state: red,
+        untracked: magenta,
+        todo_action: magenta,
         // Diffs
         hunk_header: bg,
         hunk_header_bg: rgb(0x404458),
@@ -53,7 +60,8 @@ pub(super) fn build() -> Theme {
         diff_remove_bg: rgb(0x4a232b),
         // Chrome
         cursor_bg: hl_line,
-        search_match: base0,
+        search_match_bg: cyan,
+        search_match_fg: bg,
         bar_bg: rgb(0x161720),
         bar_fg: fg,
         message: dark_cyan,

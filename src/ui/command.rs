@@ -15,6 +15,8 @@ pub enum NavCmd {
     MoveUp,
     HalfPageDown,
     HalfPageUp,
+    PageDown,
+    PageUp,
     GotoTop,
     GotoBottom,
     NextSection,

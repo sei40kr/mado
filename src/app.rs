@@ -1,5 +1,7 @@
 //! The session: the backend driving the repository, and the event loop's
-//! entry points routed to it. Every arm is a one-line delegation.
+//! entry points routed to it. Every arm is a one-line delegation. Keys and
+//! repository changes are routed here; each backend receives only its own
+//! worker events, so neither handles the other's.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
@@ -29,6 +31,27 @@ pub struct Session {
 
 impl Session {
     pub fn update(&mut self, event: AppEvent) {
+        match event {
+            AppEvent::Key(key) => self.on_key(key),
+            AppEvent::Resize => {}
+            AppEvent::RepoChanged => self.refresh(),
+            AppEvent::Jj(event) => self.on_jj(event),
+        }
+    }
+
+    fn on_key(&mut self, key: KeyEvent) {
+        match &mut self.backend {
+            Backend::Jj(app) => app.on_key(key),
+        }
+    }
+
+    fn refresh(&mut self) {
+        match &mut self.backend {
+            Backend::Jj(app) => app.refresh(),
+        }
+    }
+
+    fn on_jj(&mut self, event: jj::app::Event) {
         match &mut self.backend {
             Backend::Jj(app) => app.update(event),
         }

@@ -86,7 +86,8 @@ pub fn draw<V, A>(f: &mut Frame, mut s: Screen<V, A>) {
 fn draw_pane<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
     let cursor_bg = Style::new().bg(s.theme.cursor_bg);
     let search_style = Style::new()
-        .bg(s.theme.search_match)
+        .bg(s.theme.search_match_bg)
+        .fg(s.theme.search_match_fg)
         .add_modifier(Modifier::BOLD);
     let query = s.search;
     let Some(pane) = s.pane.as_deref_mut() else {
@@ -645,6 +646,19 @@ mod tests {
             vec![None, Some(Color::Yellow), Some(Color::Yellow), None]
         );
         assert!(out.spans.iter().all(|s| s.style.fg == Some(Color::Green)));
+    }
+
+    #[test]
+    fn highlight_query_multibyte_alignment() {
+        let line = Line::from("日本語 diff 行".to_string());
+        let out = highlight_query(line, "diff", Style::new().bg(Color::Yellow));
+        let hl_text: String = out
+            .spans
+            .iter()
+            .filter(|s| s.style.bg.is_some())
+            .map(|s| s.content.clone())
+            .collect();
+        assert_eq!(hl_text, "diff");
     }
 
     #[test]

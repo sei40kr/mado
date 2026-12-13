@@ -1,9 +1,11 @@
-//! Minibuffer input and picker — a single component with two modes:
-//! - plain input (`candidates` empty): free text, e.g. a new bookmark name
+//! Minibuffer input and picker — a single component with three modes:
+//! - plain input: free text, e.g. a new bookmark name
 //! - picker: text filters `candidates` (case-insensitive fuzzy subsequence,
 //!   best match first), UP/DOWN (or C-p/C-n) move the selection, TAB
 //!   completes, RET submits the selected candidate (or the raw text when
 //!   nothing matches).
+//! - strict picker: like the picker, but only a listed candidate can be
+//!   submitted — RET with zero matches does nothing.
 
 use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
@@ -21,16 +23,28 @@ pub enum InputResult {
     Submit(String),
 }
 
+/// How the submitted value relates to `candidates`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMode {
+    /// Free text, no candidate list.
+    Plain,
+    /// Fuzzy-filtered candidates; text matching nothing submits as-is.
+    Picker,
+    /// Fuzzy-filtered candidates; only a listed candidate submits.
+    StrictPicker,
+}
+
 #[derive(Debug, Clone)]
 pub struct InputState {
     pub prompt: String,
     pub text: String,
     /// Cursor as a char index into `text`.
     pub cursor: usize,
-    /// Non-empty makes this a picker.
+    /// Ignored in `Plain` mode; may be empty in `Picker` mode.
     pub candidates: Vec<String>,
     /// Selection index into `filtered()`.
     pub selected: usize,
+    pub mode: InputMode,
 }
 
 impl InputState {
@@ -41,18 +55,34 @@ impl InputState {
             cursor: 0,
             candidates: Vec::new(),
             selected: 0,
+            mode: InputMode::Plain,
         }
     }
 
     pub fn picker(prompt: impl Into<String>, candidates: Vec<String>) -> Self {
         Self {
             candidates,
+            mode: InputMode::Picker,
             ..Self::plain(prompt)
         }
     }
 
+    pub fn strict_picker(prompt: impl Into<String>, candidates: Vec<String>) -> Self {
+        Self {
+            mode: InputMode::StrictPicker,
+            ..Self::picker(prompt, candidates)
+        }
+    }
+
+    /// Prefill the text (e.g. a variable's current value), cursor at the end.
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self.cursor = self.text.chars().count();
+        self
+    }
+
     pub fn is_picker(&self) -> bool {
-        !self.candidates.is_empty()
+        self.mode != InputMode::Plain
     }
 
     /// Candidates fuzzy-matching the current text, best score first (ties
@@ -96,6 +126,10 @@ impl InputState {
                     let filtered = self.filtered();
                     match filtered.get(self.selected.min(filtered.len().saturating_sub(1))) {
                         Some(sel) => sel.to_string(),
+                        // A strict picker has nothing to submit.
+                        None if self.mode == InputMode::StrictPicker => {
+                            return InputResult::Consumed;
+                        }
                         None => self.text.trim().to_string(),
                     }
                 } else {
@@ -185,8 +219,13 @@ impl InputState {
                 out.push(Line::from(spans));
             }
             if matches.is_empty() {
+                let hint = if self.mode == InputMode::StrictPicker {
+                    "  (no match)"
+                } else {
+                    "  (no match — RET uses the typed text)"
+                };
                 out.push(Line::from(Span::styled(
-                    "  (no match — RET uses the typed text)".to_string(),
+                    hint.to_string(),
                     Style::new().dim(),
                 )));
             }
@@ -295,6 +334,21 @@ impl<A> Input<A> {
         on_submit: impl FnOnce(&mut A, String) + 'static,
     ) -> Self {
         Self::new(InputState::picker(prompt, candidates), on_submit)
+    }
+
+    /// A picker over a closed set: only a listed candidate submits.
+    pub fn strict_picker(
+        prompt: impl Into<String>,
+        candidates: Vec<String>,
+        on_submit: impl FnOnce(&mut A, String) + 'static,
+    ) -> Self {
+        Self::new(InputState::strict_picker(prompt, candidates), on_submit)
+    }
+
+    /// Prefill the text, cursor at the end.
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.state = self.state.with_text(text);
+        self
     }
 
     fn new(state: InputState, on_submit: impl FnOnce(&mut A, String) + 'static) -> Self {
@@ -422,6 +476,91 @@ mod tests {
             st.on_key(&key(KeyCode::Enter)),
             InputResult::Submit("abc123..@".into())
         );
+    }
+
+    #[test]
+    fn picker_matches_fuzzy_subsequences() {
+        let mut st = InputState::picker(
+            "Checkout",
+            vec!["feature/a".into(), "feature/b".into(), "main".into()],
+        );
+        type_str(&mut st, "fb");
+        assert_eq!(st.filtered(), vec!["feature/b"]);
+    }
+
+    #[test]
+    fn picker_ranks_better_matches_first() {
+        let st = InputState {
+            text: "ma".into(),
+            ..InputState::picker(
+                "Checkout",
+                vec!["dev-map".into(), "main".into(), "master".into()],
+            )
+        };
+        // Prefix matches outrank a late match; ties keep candidate order.
+        assert_eq!(st.filtered(), vec!["main", "master", "dev-map"]);
+    }
+
+    #[test]
+    fn picker_match_is_case_insensitive_and_multibyte_safe() {
+        let st = InputState {
+            text: "FEAT".into(),
+            ..InputState::picker("Checkout", vec!["feature/a".into(), "main".into()])
+        };
+        assert_eq!(st.filtered(), vec!["feature/a"]);
+        let st = InputState {
+            text: "本語".into(),
+            ..InputState::picker("Checkout", vec!["日本語".into()])
+        };
+        // Highlight indices are char positions, multibyte-safe.
+        assert_eq!(st.matches()[0].1, vec![1, 2]);
+    }
+
+    #[test]
+    fn picker_with_no_candidates_submits_typed_text() {
+        let mut st = InputState::picker("Checkout", Vec::new());
+        assert!(st.is_picker());
+        type_str(&mut st, "v1.2.3");
+        assert_eq!(
+            st.on_key(&key(KeyCode::Enter)),
+            InputResult::Submit("v1.2.3".into())
+        );
+    }
+
+    #[test]
+    fn strict_picker_submits_only_candidates() {
+        let mut st = InputState::strict_picker("Delete branch", vec!["main".into()]);
+        type_str(&mut st, "nope");
+        assert_eq!(st.on_key(&key(KeyCode::Enter)), InputResult::Consumed);
+        st.on_key(&ctrl('u'));
+        type_str(&mut st, "ma");
+        assert_eq!(
+            st.on_key(&key(KeyCode::Enter)),
+            InputResult::Submit("main".into())
+        );
+    }
+
+    #[test]
+    fn with_text_prefills_and_puts_the_cursor_at_the_end() {
+        let mut st = InputState::plain("Set").with_text("abc");
+        type_str(&mut st, "d");
+        assert_eq!(st.text, "abcd");
+    }
+
+    #[test]
+    fn picker_input_line_shows_filtered_and_total_counts() {
+        let mut st = InputState::picker(
+            "Checkout",
+            vec![
+                "main".into(),
+                "develop".into(),
+                "feature/a".into(),
+                "feature/b".into(),
+            ],
+        );
+        type_str(&mut st, "feat");
+        let lines = st.render_lines(&Theme::default(), 10);
+        assert!(lines.last().unwrap().to_string().ends_with("2/4"));
     }
 
     #[test]

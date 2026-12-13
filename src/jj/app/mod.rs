@@ -292,35 +292,29 @@ impl App {
     // ---- event handling ----------------------------------------------------
 
     /// Pure router: every arm is a one-line delegation. Event bodies live in
-    /// the submodule that owns the concern (see the module docs).
-    pub fn update(&mut self, event: AppEvent) {
+    /// the submodule that owns the concern (see the module docs). Keys and
+    /// repository changes reach `on_key` and `refresh` from the session.
+    pub fn update(&mut self, event: Event) {
         match event {
-            AppEvent::Key(ev) => self.on_key(ev),
-            AppEvent::Resize => {}
-            AppEvent::RepoChanged => self.refresh(),
-            AppEvent::Jj(Event::SnapshotReady { generation, result }) => {
-                self.on_snapshot(generation, result)
-            }
-            AppEvent::Jj(Event::JjDone { desc, outcome }) => self.on_jj_done(desc, outcome),
-            AppEvent::Jj(Event::LogReady {
+            Event::SnapshotReady { generation, result } => self.on_snapshot(generation, result),
+            Event::JjDone { desc, outcome } => self.on_jj_done(desc, outcome),
+            Event::LogReady {
                 title,
                 query,
                 rows,
                 replace,
-            }) => self.on_log_ready(title, query, rows, replace),
-            AppEvent::Jj(Event::RevisionReady { rev, view, replace }) => {
+            } => self.on_log_ready(title, query, rows, replace),
+            Event::RevisionReady { rev, view, replace } => {
                 self.on_revision_ready(rev, view, replace)
             }
-            AppEvent::Jj(Event::DiffReady {
+            Event::DiffReady {
                 title,
                 query,
                 view,
                 replace,
-            }) => self.on_diff_ready(title, query, view, replace),
-            AppEvent::Jj(Event::OpLogReady { rows, replace }) => {
-                self.on_op_log_ready(rows, replace)
-            }
-            AppEvent::Jj(Event::OpShowReady { op, text }) => self.on_op_show_ready(op, text),
+            } => self.on_diff_ready(title, query, view, replace),
+            Event::OpLogReady { rows, replace } => self.on_op_log_ready(rows, replace),
+            Event::OpShowReady { op, text } => self.on_op_show_ready(op, text),
         }
     }
 
@@ -428,11 +422,19 @@ mod tests {
         (app, fake, rx)
     }
 
+    /// The next jj event a worker sent, unwrapped from the session's event.
+    pub(super) fn recv(rx: &crossbeam_channel::Receiver<AppEvent>) -> Event {
+        match rx.recv().unwrap() {
+            AppEvent::Jj(event) => event,
+            other => panic!("expected a jj event, got {other:?}"),
+        }
+    }
+
     /// Wait for the worker thread spawned by `run_bg` and feed its result
     /// back, as the main loop would.
     pub(super) fn settle(app: &mut App, rx: &crossbeam_channel::Receiver<AppEvent>) {
-        let ev = rx.recv().unwrap();
-        assert!(matches!(ev, AppEvent::Jj(Event::JjDone { .. })));
+        let ev = recv(rx);
+        assert!(matches!(ev, Event::JjDone { .. }));
         app.update(ev);
     }
 
@@ -528,10 +530,7 @@ mod tests {
     fn press(app: &mut App, keys: &str) {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         for c in keys.chars() {
-            app.update(AppEvent::Key(KeyEvent::new(
-                KeyCode::Char(c),
-                KeyModifiers::NONE,
-            )));
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
     }
 
@@ -544,7 +543,7 @@ mod tests {
         let input = app.input.as_ref().expect("prompt open");
         assert_eq!(input.state.filtered(), vec!["@", "@-", "trunk()"]);
         for code in [KeyCode::Down, KeyCode::Enter] {
-            app.update(AppEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+            app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
         }
         press(&mut app, "V");
         settle(&mut app, &rx);
@@ -610,7 +609,7 @@ mod tests {
         use crate::jj::op::{DiffQuery, DiffRange};
         let (mut app, fake, rx) = app();
         app.invoke_transient(TransientAction::Diff(DiffChoices::default()));
-        app.update(rx.recv().unwrap());
+        app.update(recv(&rx));
         assert_eq!(
             fake.calls(),
             vec![Call::Diff(DiffQuery {
@@ -637,7 +636,7 @@ mod tests {
                 ..DiffChoices::default()
             };
             app.invoke_transient(TransientAction::Diff(choices));
-            app.update(rx.recv().unwrap());
+            app.update(recv(&rx));
             assert_eq!(
                 fake.calls(),
                 vec![Call::Diff(DiffQuery {

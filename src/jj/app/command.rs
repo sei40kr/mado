@@ -86,6 +86,16 @@ pub const COMMANDS: &[CommandInfo<Command>] = &[
         "Scroll half a page up",
     ),
     ci(
+        Command::Nav(NavCmd::PageDown),
+        "page-down",
+        "Scroll a full page down",
+    ),
+    ci(
+        Command::Nav(NavCmd::PageUp),
+        "page-up",
+        "Scroll a full page up",
+    ),
+    ci(
         Command::Nav(NavCmd::GotoTop),
         "goto-top",
         "Go to the first line",
