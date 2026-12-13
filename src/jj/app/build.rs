@@ -2,6 +2,7 @@
 //! kinds funnel through the same `Section` machinery in `section.rs`.
 //! Colors come exclusively from `Theme` so the scheme is configurable.
 
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
@@ -10,7 +11,7 @@ use ratatui::text::{Line, Span};
 
 use crate::jj::Outcome;
 use crate::jj::app::section::{Group, Section, SectionValue};
-use crate::jj::op::{BookmarkRef, Revset};
+use crate::jj::op::{BookmarkRef, CommitId, LogQuery, LogScope, Revset};
 use crate::jj::types::{DiffArea, FileDiff, LogRow, OpLogRow, RevEntry, StatusSnapshot};
 use crate::theme::Theme;
 use crate::ui::diff;
@@ -177,7 +178,7 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, log_revset: Option<&Revset>) 
             .map(|r| vec![Span::styled(format!("({r})"), Style::new().dim())])
             .unwrap_or_default();
         let mut g = group_section(t, "group:log", Group::Log, "Log Graph", after);
-        push_log_rows(t, &mut g, &s.log);
+        push_log_rows(t, &mut g, &s.log, None);
         root.children.push(g);
     }
 
@@ -396,11 +397,24 @@ fn graph_line(t: &Theme, line: &str, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
+/// The files TAB has opened under log revisions, by commit; `None` while
+/// the read is in flight.
+pub type LoadedFiles = HashMap<CommitId, Option<Vec<FileDiff>>>;
+
 /// Append log rows to `parent` as revision sections. Pure graph lines
 /// ("│", "├─╯", "~") become body lines of the preceding revision, so n/p
 /// stop only on revisions and the graph stays visually attached. A revision
 /// with a multi-line description starts folded to its subject.
-pub fn push_log_rows(t: &Theme, parent: &mut Section, rows: &[LogRow]) {
+///
+/// With `files` (the log buffer) every revision folds, and opening one
+/// shows the files it changed: those loaded, else a note that they are
+/// loading.
+pub fn push_log_rows(
+    t: &Theme,
+    parent: &mut Section,
+    rows: &[LogRow],
+    files: Option<&LoadedFiles>,
+) {
     let parent_id = parent.id;
     let width = graph_width(rows);
     for row in rows {
@@ -418,15 +432,22 @@ pub fn push_log_rows(t: &Theme, parent: &mut Section, rows: &[LogRow]) {
                 sec.margin = log_margin(t, e);
                 sec.crumb = Some(e.change_id.to_string());
                 for (graph, text) in &e.body {
-                    let mut spans = vec![Span::raw(INDENT)];
-                    spans.extend(graph_spans(t, graph, width, Style::new()));
-                    spans.push(Span::raw(format!("  {text}")));
+                    let mut spans = under(t, graph, width);
+                    spans.push(Span::raw(text.clone()));
                     sec.push_body(Line::from(spans));
                 }
                 sec.folded_body = folded_graph(&e.graph, &e.body)
                     .map(|g| Rc::new(graph_line(t, &g, width)))
                     .collect();
                 sec.collapsed = !e.body.is_empty();
+                if let Some(files) = files {
+                    let lead = under(t, &continuation(e), width);
+                    let loaded = files.get(&e.commit_id).cloned().flatten();
+                    for line in changed_files(t, &lead, !e.body.is_empty(), loaded.as_deref()) {
+                        sec.push_body(line);
+                    }
+                    sec.collapsed = true;
+                }
                 parent.children.push(sec);
             }
             LogRow::Graph(g) => {
@@ -442,6 +463,70 @@ pub fn push_log_rows(t: &Theme, parent: &mut Section, rows: &[LogRow]) {
             }
         }
     }
+}
+
+/// The graph prefix of lines under a revision: jj's own when it drew a
+/// description there, else the heading's with its node turned into an edge
+/// (nothing under the root).
+fn continuation(e: &RevEntry) -> String {
+    match e.body.last() {
+        Some((graph, _)) => graph.clone(),
+        None if e.is_root => " ".repeat(e.graph.chars().count()),
+        None => e
+            .graph
+            .chars()
+            .map(|c| if is_edge(c) { c } else { '│' })
+            .collect(),
+    }
+}
+
+/// The start of a line under a revision: the graph, padded, and an indent.
+fn under(t: &Theme, graph: &str, width: usize) -> Vec<Span<'static>> {
+    let mut spans = vec![Span::raw(INDENT)];
+    spans.extend(graph_spans(t, graph, width, Style::new()));
+    spans.push(Span::raw("  "));
+    spans
+}
+
+/// The files a revision changed, each after `lead`: `M  src/a.rs  +3 −1`,
+/// a blank line first when a description sits above them. `None` while
+/// they load.
+fn changed_files(
+    t: &Theme,
+    lead: &[Span<'static>],
+    after_description: bool,
+    files: Option<&[FileDiff]>,
+) -> Vec<Line<'static>> {
+    let line = |rest: Vec<Span<'static>>| Line::from([lead.to_vec(), rest].concat());
+    let Some(files) = files else {
+        return vec![line(vec![Span::styled(
+            "loading files…",
+            Style::new().dim(),
+        )])];
+    };
+    let mut out = Vec::new();
+    if after_description && !files.is_empty() {
+        out.push(line(Vec::new()));
+    }
+    for fd in files {
+        let mut spans = file_line(t, "", fd);
+        let (added, removed) = file_counts(fd);
+        if added > 0 {
+            spans.push(Span::styled(
+                format!("  +{added}"),
+                Style::new().fg(t.diff_add),
+            ));
+        }
+        if removed > 0 {
+            let lead = if added > 0 { " " } else { "  " };
+            spans.push(Span::styled(
+                format!("{lead}−{removed}"),
+                Style::new().fg(t.diff_remove),
+            ));
+        }
+        out.push(line(spans));
+    }
+    out
 }
 
 /// The graph prefixes of a folded description that still carry information:
@@ -647,16 +732,13 @@ pub fn build_revision(t: &Theme, header: &str, files: &[FileDiff]) -> Section {
 }
 
 /// Log buffer: revisions as top-level sections under a full-width header bar.
-pub fn build_log(t: &Theme, title: &str, rows: &[LogRow]) -> Section {
+pub fn build_log(t: &Theme, query: &LogQuery, rows: &[LogRow], files: &LoadedFiles) -> Section {
     let mut root = Section::root();
     // Revisions are top-level sections; render them as one tight list rather
     // than blank-line-separated like status groups.
     root.compact = true;
     root.body_fill = Some(t.header_bg);
-    root.push_body(Line::from(Span::styled(
-        title.to_string(),
-        heading_style().fg(t.header_fg).bg(t.header_bg),
-    )));
+    root.push_body(log_header(t, query));
     if rows.is_empty() {
         root.push_body(Line::from(Span::styled(
             "No revisions.".to_string(),
@@ -664,8 +746,27 @@ pub fn build_log(t: &Theme, title: &str, rows: &[LogRow]) -> Section {
         )));
         return root;
     }
-    push_log_rows(t, &mut root, rows);
+    push_log_rows(t, &mut root, rows, Some(files));
     root
+}
+
+/// The log's header band: "Log  revset <revset>  -n <limit>".
+fn log_header(t: &Theme, query: &LogQuery) -> Line<'static> {
+    let band = Style::new().fg(t.header_fg).bg(t.header_bg);
+    let (title, scope) = match &query.scope {
+        LogScope::Default => ("Log", None),
+        LogScope::Revset(r) => ("Log", Some(("revset", r))),
+        LogScope::Evolution(r) => ("Evolution log", Some(("of", r))),
+    };
+    let mut spans = vec![Span::styled(title, band.bold())];
+    if let Some((label, revset)) = scope {
+        spans.push(Span::styled(format!("  {label} "), band.dim()));
+        spans.push(Span::styled(revset.to_string(), band));
+    }
+    if let Some(n) = query.limit {
+        spans.push(Span::styled(format!("  -n {n}"), band.dim()));
+    }
+    Line::from(spans)
 }
 
 /// Operation log buffer: operations as top-level sections.
@@ -780,6 +881,15 @@ pub(super) mod tests {
     use crate::jj::op::{ChangeId, CommitId, OperationId, RepoPath};
     use crate::jj::types::OpEntry;
 
+    /// The log buffer of `rows` over jj's default revset, nothing opened.
+    fn log_tree(t: &Theme, rows: &[LogRow]) -> Section {
+        let query = LogQuery {
+            scope: LogScope::Default,
+            limit: None,
+        };
+        build_log(t, &query, rows, &LoadedFiles::new())
+    }
+
     pub(crate) fn rev(change_id: &str, subject: &str) -> RevEntry {
         RevEntry {
             graph: "○  ".into(),
@@ -826,7 +936,7 @@ pub(super) mod tests {
             LogRow::Graph("│".into()),
             LogRow::Rev(rev("def", "second")),
         ];
-        let root = build_log(&t, "Log", &rows);
+        let root = log_tree(&t, &rows);
         assert_eq!(root.children.len(), 2);
         assert_eq!(
             root.children[0].value,
@@ -836,7 +946,10 @@ pub(super) mod tests {
             }
         );
         // The graph line attaches to the preceding revision's body.
-        assert_eq!(root.children[0].body[0].to_string().trim(), "│");
+        assert_eq!(
+            root.children[0].body.last().unwrap().to_string().trim(),
+            "│"
+        );
         let margin = root.children[0].margin.as_ref().unwrap();
         assert_eq!(margin.to_string(), "Ada         2d");
         assert_eq!(root.children[0].crumb.as_deref(), Some("abc"));
@@ -848,11 +961,11 @@ pub(super) mod tests {
         let mut e = rev("abc", "first");
         e.working_copies = "ws@".into();
         e.body = vec![("│  ".into(), String::new()), ("│  ".into(), "more".into())];
-        let root = build_log(&t, "Log", &[LogRow::Rev(e)]);
+        let root = log_tree(&t, &[LogRow::Rev(e)]);
         let sec = &root.children[0];
         assert!(sec.heading.to_string().ends_with("ws@ first"));
         let body: Vec<String> = sec.body.iter().map(|l| l.to_string()).collect();
-        assert_eq!(body, ["  │    ", "  │    more"]);
+        assert_eq!(body, ["  │    ", "  │    more", "  │    loading files…"]);
         assert!(sec.collapsed);
     }
 
@@ -866,7 +979,7 @@ pub(super) mod tests {
             .map(|g| (g.to_string(), "text".into()))
             .collect();
         let rows = [LogRow::Rev(e), LogRow::Graph("├─╯".into())];
-        let root = build_log(&t, "Log", &rows);
+        let root = log_tree(&t, &rows);
         let folded: Vec<String> = root.children[0]
             .folded_body
             .iter()
@@ -885,7 +998,7 @@ pub(super) mod tests {
             LogRow::Rev(side),
             LogRow::Graph("~  (elided revisions)".into()),
         ];
-        let root = build_log(&t, "Log", &rows);
+        let root = log_tree(&t, &rows);
         let lines: Vec<String> = root
             .children
             .iter()
@@ -894,7 +1007,7 @@ pub(super) mod tests {
         assert_eq!(lines[0], "  ○    abc abcd1234  main");
         assert_eq!(lines[1], "  │ ○  def abcd1234  side");
         assert_eq!(
-            root.children[1].body[0].to_string(),
+            root.children[1].body.last().unwrap().to_string(),
             "  ~    (elided revisions)"
         );
         // The node is drawn apart from the dimmed edges.
@@ -960,7 +1073,7 @@ pub(super) mod tests {
         let mut e = rev("abc", "wip");
         e.graph = "@  ".into();
         e.is_working_copy = true;
-        let root = build_log(&t, "Log", &[LogRow::Rev(e)]);
+        let root = log_tree(&t, &[LogRow::Rev(e)]);
         let heading = &root.children[0].heading;
         assert_eq!(heading.spans[1].content, "@");
         assert_eq!(heading.spans[1].style.fg, Some(t.working_copy));
@@ -971,7 +1084,7 @@ pub(super) mod tests {
         let t = Theme::default();
         let mut e = rev("abc", "");
         e.is_empty = true;
-        let root = build_log(&t, "Log", &[LogRow::Rev(e)]);
+        let root = log_tree(&t, &[LogRow::Rev(e)]);
         let text = root.children[0].heading.to_string();
         assert!(text.contains("(empty)"));
         assert!(text.contains("(no description set)"));
@@ -986,7 +1099,7 @@ pub(super) mod tests {
         e.is_immutable = true;
         e.author = String::new();
         e.date = "56 years ago".into();
-        let root = build_log(&t, "Log", &[LogRow::Rev(e)]);
+        let root = log_tree(&t, &[LogRow::Rev(e)]);
         let text = root.children[0].heading.to_string();
         assert!(text.contains("root()"));
         assert!(!text.contains("(empty)"));

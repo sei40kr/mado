@@ -232,17 +232,20 @@ impl App {
         replace: bool,
     ) {
         self.busy = None;
-        let root = build::build_log(&self.theme, &title, &rows);
         let top_is_log = self.buffers.last().map(|p| p.kind) == Some(BufferKind::Log);
         if replace && top_is_log {
             if let Some(buf) = self.buffers.last_mut() {
+                let root = build::build_log(&self.theme, &query, &rows, &buf.files);
                 buf.title = title;
                 buf.log_query = Some(query);
+                buf.log_rows = rows;
                 buf.pane.replace_tree(root);
             }
         } else {
+            let root = build::build_log(&self.theme, &query, &rows, &Default::default());
             let mut buf = Buffer::new(BufferKind::Log, title, root);
             buf.log_query = Some(query);
+            buf.log_rows = rows;
             self.buffers.push(buf);
         }
         self.try_land(BufferKind::Log);

@@ -100,6 +100,12 @@ impl CommitId {
     }
 }
 
+impl From<&CommitId> for Revset {
+    fn from(id: &CommitId) -> Self {
+        Self(id.0.clone())
+    }
+}
+
 /// A local bookmark name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BookmarkName(String);

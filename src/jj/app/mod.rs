@@ -16,6 +16,7 @@ pub mod build;
 pub mod command;
 mod draw;
 mod dwim;
+mod expand;
 mod keys;
 pub mod menu;
 mod ops;
@@ -35,7 +36,7 @@ use crate::app::AppEvent;
 use crate::jj::app::command::Command;
 use crate::jj::app::menu::TransientAction;
 use crate::jj::app::section::{Section, SectionValue};
-use crate::jj::op::{DiffQuery, Invalid, LogQuery, OperationId, RepoPath, Revset};
+use crate::jj::op::{CommitId, DiffQuery, Invalid, LogQuery, OperationId, RepoPath, Revset};
 use crate::jj::types::{DiffArea, FileDiff, LogRow, OpLogRow, RevisionView, StatusSnapshot};
 use crate::jj::{Jj, JjError, Outcome};
 use crate::theme::Theme;
@@ -73,6 +74,10 @@ pub struct Buffer {
     pub committed: Vec<FileDiff>,
     /// For a `Log` buffer: the query that produced it, so `g` can re-run it.
     pub log_query: Option<LogQuery>,
+    /// For a `Log` buffer: the rows it shows, and the files TAB has opened
+    /// under them, to rebuild the tree when a read lands.
+    pub log_rows: Vec<LogRow>,
+    pub files: build::LoadedFiles,
     /// For a `Revision` buffer: the revision it shows, so `g` can reload it.
     pub rev: Option<Revset>,
     pub diff_query: Option<DiffQuery>,
@@ -87,6 +92,8 @@ impl Buffer {
             wc_diff: Arc::default(),
             committed: Vec::new(),
             log_query: None,
+            log_rows: Vec::new(),
+            files: Default::default(),
             rev: None,
             diff_query: None,
         }
@@ -140,6 +147,11 @@ pub enum Event {
     OpLogReady { rows: Vec<OpLogRow>, replace: bool },
     /// `jj op show` output arrived.
     OpShowReady { op: OperationId, text: String },
+    /// The files a revision changed, for the log buffer that opened it.
+    FilesReady {
+        commit_id: CommitId,
+        files: Vec<FileDiff>,
+    },
 }
 
 impl From<Event> for AppEvent {
@@ -346,6 +358,7 @@ impl App {
             } => self.on_diff_ready(title, query, view, replace),
             Event::OpLogReady { rows, replace } => self.on_op_log_ready(rows, replace),
             Event::OpShowReady { op, text } => self.on_op_show_ready(op, text),
+            Event::FilesReady { commit_id, files } => self.on_files_ready(commit_id, files),
         }
     }
 
@@ -380,7 +393,7 @@ impl App {
             Shared::Nav(NavCmd::NextSection) if self.search.query.is_some() => self.search_move(1),
             Shared::Nav(NavCmd::PrevSection) if self.search.query.is_some() => self.search_move(-1),
             Shared::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
-            Shared::Fold(fold) => self.pane_mut(|p| p.fold(fold)),
+            Shared::Fold(fold) => self.fold_at_point(fold),
             Shared::Visit => self.visit_at_point(),
             Shared::Search => self.start_search(),
             Shared::Help => self.open_help(),
