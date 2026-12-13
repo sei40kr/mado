@@ -42,6 +42,7 @@ pub enum TransientAction {
         super::ops::revert::RevertAction,
         crate::git::op::RevertOptions,
     ),
+    Reset(crate::git::op::ResetMode),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -11,6 +11,7 @@ pub(super) mod pull;
 pub(super) mod push;
 pub(super) mod rebase;
 pub(super) mod remote;
+mod reset;
 pub(super) mod revert;
 mod sequencer;
 #[cfg(test)]
@@ -51,6 +52,7 @@ impl App {
                 Box::new(TransientState::new(&revert::REVERT_IN_PROGRESS))
             }
             Menu::Revert => Box::new(TransientState::new(&revert::REVERT)),
+            Menu::Reset => Box::new(TransientState::new(&reset::RESET)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -99,6 +101,7 @@ impl App {
                 self.cherry_pick_action(action, options)
             }
             TransientAction::Revert(action, options) => self.revert_action(action, options),
+            TransientAction::Reset(mode) => self.reset_action(mode),
         }
     }
 
