@@ -23,12 +23,14 @@ mod testing;
 pub(super) mod variable;
 pub(super) mod worktree;
 
-use crate::git::op::List;
+use crate::git::op::{
+    CherryPick, Commit, CommitKind, List, Merge, Name, Op, Rev, Revert, StashOp, TagOp,
+};
 use crate::git::types::RepoState;
 use crate::ui::transient::TransientState;
 
 use super::command::Menu;
-use super::menu::{self, TransientAction};
+use super::menu::{self, CommitAction, TransientAction};
 use super::section::SectionValue;
 use super::{App, Input};
 
@@ -119,6 +121,68 @@ impl App {
             TransientAction::Submodule(action, choices) => self.submodule_action(action, choices),
             TransientAction::Worktree(action, force) => self.worktree_action(action, force),
         }
+    }
+
+    /// What the open menu would run with its current choices: the first
+    /// action that has a representative, its target the commit at point or
+    /// a placeholder for what a picker or prompt would ask.
+    pub(super) fn menu_preview(&self) -> Option<String> {
+        let menu = self.transient.as_ref()?;
+        let op = menu
+            .actions()
+            .into_iter()
+            .find_map(|a| self.preview_op(a))?;
+        Some(self.git.command_line(&op))
+    }
+
+    /// `None` for an action whose target comes from config or a chain of
+    /// prompts (push, pull, fetch, rebase, the branch and remote menus).
+    fn preview_op(&self, action: TransientAction) -> Option<Op> {
+        let target = || self.rev_at_point().or(Rev::parse("‹commit›").ok());
+        Some(match action {
+            TransientAction::Commit(action, options) => {
+                let kind = match action {
+                    CommitAction::Create => CommitKind::New,
+                    CommitAction::Amend => CommitKind::Amend,
+                    CommitAction::Extend => CommitKind::Extend,
+                    CommitAction::Fixup | CommitAction::InstantFixup => {
+                        CommitKind::Fixup(target()?)
+                    }
+                    CommitAction::Squash | CommitAction::InstantSquash => {
+                        CommitKind::Squash(target()?)
+                    }
+                };
+                Op::Commit(Commit { kind, options })
+            }
+            TransientAction::Merge(merge::MergeAction::Merge(kind), options) => Op::Merge(Merge {
+                rev: target()?,
+                kind,
+                options,
+            }),
+            TransientAction::CherryPick(action, options) => Op::CherryPick(CherryPick {
+                rev: target()?,
+                commit: action == cherry_pick::CherryPickAction::Pick,
+                options,
+            }),
+            TransientAction::Revert(action, options) => Op::Revert(Revert {
+                rev: target()?,
+                commit: action == revert::RevertAction::Commit,
+                options,
+            }),
+            TransientAction::Reset(mode) => Op::Reset {
+                mode,
+                to: target()?,
+            },
+            TransientAction::Stash(stash::StashAction::Push(what), untracked) => {
+                Op::Stash(StashOp::Push { what, untracked })
+            }
+            TransientAction::Tag(tag::TagAction::Create, options) => Op::Tag(TagOp::Create {
+                name: Name::parse("‹name›").ok()?,
+                rev: target()?,
+                options,
+            }),
+            _ => return None,
+        })
     }
 
     // ---- pickers shared by the menu families --------------------------------

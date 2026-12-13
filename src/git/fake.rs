@@ -150,6 +150,10 @@ impl Git for FakeGit {
     fn rebase_todo(&self) -> Option<Vec<TodoEntry>> {
         None
     }
+    /// Spelled by the real adapter's pure half, so previews read as git's.
+    fn command_line(&self, op: &Op) -> String {
+        super::cli::command_line(op)
+    }
     fn run(&self, op: &Op) -> Result<Outcome, GitError> {
         // Config writes stick, so a re-read sees them.
         if let Op::SetVariable(var, value) = op {

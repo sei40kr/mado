@@ -116,14 +116,22 @@ pub static COMMIT: MenuDef<CommitOptions> = MenuDef {
             ],
         },
         Group {
-            title: "Actions",
+            title: "Create",
+            items: &[commit_action("c", "Commit", CommitAction::Create)],
+        },
+        Group {
+            title: "Edit HEAD",
             items: &[
-                commit_action("c", "Commit", CommitAction::Create),
                 commit_action("a", "Amend", CommitAction::Amend),
-                commit_action("e", "Extend (amend, keep message)", CommitAction::Extend),
+                commit_action("e", "Extend (keep message)", CommitAction::Extend),
+            ],
+        },
+        Group {
+            title: "Fixup",
+            items: &[
                 commit_action("f", "Fixup", CommitAction::Fixup),
-                commit_action("F", "Instant fixup", CommitAction::InstantFixup),
                 commit_action("s", "Squash", CommitAction::Squash),
+                commit_action("F", "Instant fixup", CommitAction::InstantFixup),
                 commit_action("S", "Instant squash", CommitAction::InstantSquash),
             ],
         },

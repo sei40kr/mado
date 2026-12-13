@@ -78,6 +78,10 @@ pub trait Git: Send + Sync {
     /// editor can represent it.
     fn rebase_todo(&self) -> Option<Vec<TodoEntry>>;
 
+    /// The command lines `run` would execute for `op`, joined by `&&`, for
+    /// display.
+    fn command_line(&self, op: &Op) -> String;
+
     // ---- mutations ----
     fn run(&self, op: &Op) -> Result<Outcome, GitError>;
     /// `run` with the terminal handed to git, which may open `$EDITOR`; the

@@ -33,6 +33,10 @@ impl App {
         let colocated = self.colocated.as_ref();
         let gate = move |a: &TransientAction| guard::gate(colocated, conflicted, a);
         let hints = self.hints_at_point();
+        let extras = MenuExtras {
+            preview: self.menu_preview(),
+            ..MenuExtras::default()
+        };
         let pane = self.buffers.last_mut().map(|b| &mut b.pane);
         render::draw(
             f,
@@ -53,7 +57,7 @@ impl App {
                 transient: self.transient.as_deref(),
                 behind: self.behind.as_deref().or(self.transient.as_deref()),
                 gating: guard::gating(colocated, &gate),
-                extras: MenuExtras::default(),
+                extras,
                 hints,
                 confirm: self.confirm.as_ref().map(|c| c.prompt.as_str()),
                 busy: self.busy.as_deref(),
@@ -233,6 +237,15 @@ mod tests {
         let (mut app, fake, rx) = app();
         fake.set_snapshot(canvas_snapshot());
         canvas_status(&mut app, &rx);
+        insta::assert_snapshot!(render_at(&mut app, 110, 34));
+    }
+
+    #[test]
+    fn commit_sheet_as_the_canvas_draws_it() {
+        let (mut app, fake, rx) = app();
+        fake.set_snapshot(canvas_snapshot());
+        canvas_status(&mut app, &rx);
+        crate::git::app::tests::keys(&mut app, "c-a-s");
         insta::assert_snapshot!(render_at(&mut app, 110, 34));
     }
 

@@ -483,6 +483,10 @@ impl Git for GitCli {
         todo::parse_todo(&text).ok().filter(|e| !e.is_empty())
     }
 
+    fn command_line(&self, op: &Op) -> String {
+        command_line(op)
+    }
+
     fn run(&self, op: &Op) -> Result<Outcome, GitError> {
         self.run_steps(op, false)
     }
@@ -575,6 +579,12 @@ fn signing_keys() -> Vec<String> {
     }
     keys.extend(pending);
     keys
+}
+
+/// Every command line of `op`, joined by `&&` as the process log joins them.
+pub fn command_line(op: &Op) -> String {
+    let cmds: Vec<String> = steps(op).iter().map(|s| display_cmd(&s.args)).collect();
+    cmds.join(" && ")
 }
 
 /// The command line as the process log shows it.
