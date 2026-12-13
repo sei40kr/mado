@@ -127,7 +127,6 @@ fn changes_and_occurrences_search_the_diffs() {
 }
 
 #[test]
-#[ignore = "port bug: `-L` prints each commit's line-range patch and every patch line parses as a log entry"]
 fn lines_trace_a_range_of_a_file() {
     let repo = edits();
 

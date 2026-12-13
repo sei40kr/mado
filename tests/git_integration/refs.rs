@@ -51,7 +51,6 @@ fn refs_read_branches_remote_branches_and_tags() {
 }
 
 #[test]
-#[ignore = "port bug: `%(refname:short)` spells `refs/remotes/origin/HEAD` as `origin`, which the HEAD filter misses"]
 fn branches_list_local_and_remote_branches() {
     let (_remote, repo) = cloned();
 
@@ -62,7 +61,6 @@ fn branches_list_local_and_remote_branches() {
 }
 
 #[test]
-#[ignore = "port bug: `%(refname:short)` spells `refs/remotes/origin/HEAD` as `origin`, which the `/HEAD` filter misses"]
 fn remote_branches_leave_out_the_remote_head() {
     let (_remote, repo) = cloned();
 

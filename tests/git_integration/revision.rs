@@ -18,7 +18,6 @@ fn a_commit_shows_its_header_and_diff() {
 }
 
 #[test]
-#[ignore = "port bug: `show` prints a stash, a merge commit, as a combined `diff --cc`, which `parse_diff` reads as no files"]
 fn a_stash_shows_its_changes() {
     let repo = Repo::init()
         .commit("a.txt", "one\n", "base")

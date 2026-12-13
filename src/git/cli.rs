@@ -303,6 +303,9 @@ impl Git for GitCli {
             "--format=",
             "--patch",
             "--no-ext-diff",
+            // A stash or merge would print a combined diff, which
+            // `parse_diff` cannot read.
+            "--diff-merges=first-parent",
             rev.as_str(),
             "--",
         ])?;
@@ -358,7 +361,7 @@ impl Git for GitCli {
         match list {
             List::Branches => {
                 let mut seen = std::collections::BTreeSet::new();
-                self.lines(&["branch", "--all", "--format=%(refname:short)"])
+                self.lines(&["branch", "--all", "--format=%(refname:lstrip=2)"])
                     .into_iter()
                     .filter(|l| !l.ends_with("HEAD") && !l.contains("HEAD detached"))
                     .filter(|l| seen.insert(l.clone()))
@@ -370,7 +373,7 @@ impl Git for GitCli {
                 .filter(|l| !l.contains("HEAD detached"))
                 .collect(),
             List::RemoteBranches => self
-                .lines(&["branch", "--remotes", "--format=%(refname:short)"])
+                .lines(&["branch", "--remotes", "--format=%(refname:lstrip=2)"])
                 .into_iter()
                 .filter(|l| !l.ends_with("/HEAD"))
                 .collect(),
@@ -580,6 +583,8 @@ fn log_args(query: &LogQuery) -> Vec<String> {
         .opt("-G", o.changes.as_ref())
         .opt("-S", o.occurrences.as_ref())
         .opt("-L", o.lines.as_ref())
+        // `-L` prints each commit's patch, which would parse as rows.
+        .flag(o.lines.is_some(), "--no-patch")
         .flag(o.simplify_by_decoration, "--simplify-by-decoration");
     step = match &query.revs {
         LogRevs::Revs(revs) => step.extend(revs.iter().map(Rev::to_string)),
@@ -717,7 +722,7 @@ pub fn steps(op: &Op) -> Vec<Step> {
         Op::Fetch(f) => one(fetch(f)),
         Op::Submodule(s) => submodule(s),
         Op::Worktree(w) => one(worktree(w)),
-        Op::SetVariable(var, value) => one(set_variable(var, value.as_deref())),
+        Op::SetVariable(var, value) => set_variable(var, value.as_deref()),
         Op::Seq(ops) => ops.iter().flat_map(steps).collect(),
     }
 }
@@ -937,20 +942,31 @@ fn worktree(w: &WorktreeOp) -> Step {
     }
 }
 
-fn set_variable(var: &Variable, value: Option<&str>) -> Step {
+fn set_variable(var: &Variable, value: Option<&str>) -> Vec<Step> {
     if let Variable::Branch(name, BranchVar::Upstream) = var {
         return match value {
-            Some(v) => Step::new(["branch"])
-                .arg(format!("--set-upstream-to={v}"))
-                .arg(name.to_string()),
-            None => Step::new(["branch", "--unset-upstream"]).arg(name.to_string()),
+            Some(v) => vec![
+                Step::new(["branch"])
+                    .arg(format!("--set-upstream-to={v}"))
+                    .arg(name.to_string()),
+            ],
+            // Through config, so unsetting an unset upstream succeeds as
+            // `branch --unset-upstream` would not.
+            None => {
+                return [BranchVar::Merge, BranchVar::Remote]
+                    .map(|v| {
+                        Step::new(["config", "--unset"])
+                            .arg(Variable::Branch(name.clone(), v).key())
+                    })
+                    .into();
+            }
         };
     }
-    match value {
+    vec![match value {
         // `--` keeps a value like `--tags` from reading as an option.
         Some(v) => Step::new(["config", "--"]).arg(var.key()).arg(v),
         None => Step::new(["config", "--unset"]).arg(var.key()),
-    }
+    }]
 }
 
 #[cfg(test)]

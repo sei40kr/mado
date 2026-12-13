@@ -33,7 +33,7 @@ git pull --rebase origin main
 git fetch --prune --all
 git submodule deinit --force -- vendor/lib && git rm --force -- vendor/lib
 git worktree add -b wip '../wip tree' main
-git branch --unset-upstream main
+git config --unset branch.main.merge && git config --unset branch.main.remote
 git config -- remote.origin.tagOpt --no-tags
 git config --unset pull.rebase
 git merge --no-edit topic && git branch --delete topic

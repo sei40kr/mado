@@ -108,7 +108,6 @@ fn upstream_sets_and_unsets_tracking() {
 }
 
 #[test]
-#[ignore = "port bug: `branch --unset-upstream` exits 128 when there is no upstream; only `config --unset`'s exit 5 counts as already unset"]
 fn unsetting_an_unset_upstream_succeeds() {
     let (_remote, repo) = published();
 
