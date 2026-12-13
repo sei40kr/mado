@@ -14,6 +14,7 @@ pub(super) mod remote;
 mod reset;
 pub(super) mod revert;
 mod sequencer;
+pub(super) mod stash;
 #[cfg(test)]
 mod testing;
 pub(super) mod variable;
@@ -53,6 +54,7 @@ impl App {
             }
             Menu::Revert => Box::new(TransientState::new(&revert::REVERT)),
             Menu::Reset => Box::new(TransientState::new(&reset::RESET)),
+            Menu::Stash => Box::new(TransientState::new(&stash::STASH)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -102,6 +104,7 @@ impl App {
             }
             TransientAction::Revert(action, options) => self.revert_action(action, options),
             TransientAction::Reset(mode) => self.reset_action(mode),
+            TransientAction::Stash(action, untracked) => self.stash_action(action, untracked),
         }
     }
 

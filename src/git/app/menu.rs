@@ -43,6 +43,7 @@ pub enum TransientAction {
         crate::git::op::RevertOptions,
     ),
     Reset(crate::git::op::ResetMode),
+    Stash(super::ops::stash::StashAction, crate::git::op::Untracked),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
