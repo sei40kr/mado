@@ -1,0 +1,10 @@
+//! The UI kernel every backend shares: section trees, panes, the keymap
+//! trie, transients, the minibuffer and drawing. Never imports a backend.
+
+pub mod command;
+pub mod input;
+pub mod keymap;
+pub mod pane;
+pub mod render;
+pub mod section;
+pub mod transient;
