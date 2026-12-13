@@ -159,6 +159,24 @@ impl InputState {
         self.mode != InputMode::Plain
     }
 
+    /// What RET would submit: a picker's selection, else the trimmed text;
+    /// `None` for a strict picker matching nothing. A pinned candidate the
+    /// text does not match stays listed but is not submitted.
+    pub fn submission(&self) -> Option<String> {
+        if self.is_picker() {
+            let shown = self.shown();
+            let unmatched = |(c, ix): &&(&Candidate, Vec<usize>)| {
+                c.pinned && ix.is_empty() && !self.text.is_empty()
+            };
+            match shown.get(self.selected.min(shown.len().saturating_sub(1))) {
+                Some(sel) if !unmatched(&sel) => return Some(sel.0.value.clone()),
+                _ if self.mode == InputMode::StrictPicker => return None,
+                _ => {}
+            }
+        }
+        Some(self.text.trim().to_string())
+    }
+
     /// The values of `shown()`, in order.
     pub fn filtered(&self) -> Vec<&str> {
         self.shown()
@@ -235,20 +253,10 @@ impl InputState {
                 if matches!(self.check, Some(Err(_))) {
                     return InputResult::Consumed;
                 }
-                let value = if self.is_picker() {
-                    let filtered = self.filtered();
-                    match filtered.get(self.selected.min(filtered.len().saturating_sub(1))) {
-                        Some(sel) => sel.to_string(),
-                        // A strict picker has nothing to submit.
-                        None if self.mode == InputMode::StrictPicker => {
-                            return InputResult::Consumed;
-                        }
-                        None => self.text.trim().to_string(),
-                    }
-                } else {
-                    self.text.trim().to_string()
+                return match self.submission() {
+                    Some(value) => InputResult::Submit(value),
+                    None => InputResult::Consumed,
                 };
-                return InputResult::Submit(value);
             }
             KeyCode::Up => self.move_selection(-1),
             KeyCode::Down => self.move_selection(1),
@@ -398,7 +406,8 @@ type OnChange<A> = Box<dyn FnMut(&mut A, &str)>;
 type OnCancel<A> = Box<dyn FnOnce(&mut A)>;
 /// Judges the text on every edit (see `InputState::check`).
 type Check = Box<dyn Fn(&str) -> Option<Result<String, String>>>;
-/// The command the text would run (see `InputState::preview`).
+/// The command RET would run, given what it would submit (see
+/// `InputState::preview`).
 type Preview = Box<dyn Fn(&str) -> Option<String>>;
 
 /// The open minibuffer input, plus what to do with its result. The widget
@@ -478,7 +487,8 @@ impl<A> Input<A> {
         self
     }
 
-    /// Show the command the text would run.
+    /// Show the command RET would run: `f` gets what RET would submit, a
+    /// picker's selection or the text.
     pub fn preview(mut self, f: impl Fn(&str) -> Option<String> + 'static) -> Self {
         self.preview = Some(Box::new(f));
         self.refresh();
@@ -491,7 +501,7 @@ impl<A> Input<A> {
             self.state.check = check(&self.state.text);
         }
         if let Some(preview) = &self.preview {
-            self.state.preview = preview(&self.state.text);
+            self.state.preview = self.state.submission().and_then(|v| preview(&v));
         }
     }
 
@@ -725,6 +735,37 @@ mod tests {
         );
         assert_eq!(st.selected, 1);
         assert_eq!(st.counts(), (2, 3));
+    }
+
+    #[test]
+    fn text_matching_only_the_pinned_candidate_submits_as_typed() {
+        let at_point = Candidate {
+            pinned: true,
+            ..Candidate::new("4e5d6f7")
+        };
+        let mut st = InputState::picker("Checkout", [at_point, Candidate::new("main")]);
+        assert_eq!(st.submission().as_deref(), Some("4e5d6f7"));
+        type_str(&mut st, "HEAD~3");
+        assert_eq!(
+            st.on_key(&key(KeyCode::Enter)),
+            InputResult::Submit("HEAD~3".into())
+        );
+        st.text.clear();
+        type_str(&mut st, "4e5");
+        assert_eq!(st.submission().as_deref(), Some("4e5d6f7"));
+    }
+
+    #[test]
+    fn a_picker_previews_the_selection_it_would_submit() {
+        let mut input = Input::<()>::picker("Checkout", ["main", "dev"], |_, _| {})
+            .preview(|v| Some(format!("git checkout {v}")));
+        assert_eq!(input.state.preview.as_deref(), Some("git checkout main"));
+        input.state.on_key(&key(KeyCode::Down));
+        input.changed(&mut ());
+        assert_eq!(input.state.preview.as_deref(), Some("git checkout dev"));
+        type_str(&mut input.state, "v1.0");
+        input.changed(&mut ());
+        assert_eq!(input.state.preview.as_deref(), Some("git checkout v1.0"));
     }
 
     #[test]
