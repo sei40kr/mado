@@ -34,6 +34,10 @@ pub enum TransientAction {
     /// Continue, skip or abort the rebase, cherry-pick or revert git
     /// stopped in.
     Sequencer(crate::git::op::Sequencer, crate::git::op::SequencerStep),
+    CherryPick(
+        super::ops::cherry_pick::CherryPickAction,
+        crate::git::op::CherryPickOptions,
+    ),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

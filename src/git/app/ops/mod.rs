@@ -3,6 +3,7 @@
 
 mod args;
 pub(super) mod branch;
+pub(super) mod cherry_pick;
 mod commit;
 pub(super) mod fetch;
 pub(super) mod merge;
@@ -41,6 +42,10 @@ impl App {
                 Box::new(TransientState::new(&rebase::REBASE_IN_PROGRESS))
             }
             Menu::Rebase => Box::new(TransientState::new(&rebase::REBASE)),
+            Menu::CherryPick if self.stopped(RepoState::CherryPicking) => {
+                Box::new(TransientState::new(&cherry_pick::CHERRY_PICK_IN_PROGRESS))
+            }
+            Menu::CherryPick => Box::new(TransientState::new(&cherry_pick::CHERRY_PICK)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -62,6 +67,8 @@ impl App {
         match (self.menu, key) {
             (Some(Menu::Merge), "-A") => list(&["histogram", "minimal", "patience", "myers"]),
             (Some(Menu::Merge), "-S") => self.git.list(List::SigningKeys),
+            (Some(Menu::CherryPick), "-m") => list(args::MAINLINES),
+            (Some(Menu::CherryPick), "=s") => list(args::STRATEGIES),
             _ => Vec::new(),
         }
     }
@@ -81,6 +88,9 @@ impl App {
             TransientAction::Rebase(action, choices) => self.rebase_action(action, choices),
             TransientAction::RebaseEditTodo => self.rebase_edit_todo(),
             TransientAction::Sequencer(seq, step) => self.sequencer_action(seq, step),
+            TransientAction::CherryPick(action, options) => {
+                self.cherry_pick_action(action, options)
+            }
         }
     }
 
