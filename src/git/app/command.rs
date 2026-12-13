@@ -228,6 +228,16 @@ impl From<Shared> for Command {
     }
 }
 
+/// Buffer kinds by the name config uses for them (`[git.keys.<name>]`).
+pub const BUFFERS: &[(&str, BufferKind)] = &[
+    ("status", BufferKind::Status),
+    ("log", BufferKind::Log),
+    ("revision", BufferKind::Revision),
+    ("refs", BufferKind::Refs),
+    ("process-log", BufferKind::ProcessLog),
+    ("rebase-todo", BufferKind::RebaseTodo),
+];
+
 /// The built-in bindings: rugit's keymap.
 pub fn default_keymaps() -> Keymaps<BufferKind, Command> {
     use Command::{Discard, SearchNext, SearchPrev, ShowRefs, Stage, StageAll, Todo, Transient};

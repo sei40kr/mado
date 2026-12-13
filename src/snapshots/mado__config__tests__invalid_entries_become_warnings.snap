@@ -1,0 +1,20 @@
+---
+source: src/config.rs
+expression: "w.join(\"\\n\")"
+---
+config: unknown setting frobnicate
+config: [git.colocated] allow: unknown operation "comit" (one of commit, checkout, branch-rename, branch-delete, branch-reset, rebase, merge, pull, cherry-pick, revert, reset, stash, force-push, tag-delete, worktree, submodule)
+config: [git.colocated] guard must be one of strict, warn, off
+config: [git.colocated]: unknown setting mode
+config: [jj]: unknown setting revset
+config: [keys.status]: buffer keys go under [git.keys.status] or [jj.keys.status]
+config: log_revset moved to [jj] log_revset
+config: scrolloff must be a number of lines
+config: [keys.global] "P p" = "push": not a command both backends have; bind it under [git.keys.global] or [jj.keys.global]
+config: [git.keys.nowhere]: unknown buffer (one of global, status, log, revision, refs, process-log, rebase-todo)
+config: [git.keys.status] invalid key: "C-"
+config: [git.keys.status] "s" = "squash": no such git command
+config: [jj.keys.status] "s" = "stage": no such jj command
+config: theme: unknown preset "solarized" (available: tokyo-night)
+config: colors: invalid color "not-a-color" for "diff-add"
+config: colors: unknown key "no-such-role"

@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod cli;
+pub mod guard;
 pub mod op;
 pub mod parse;
 pub mod patch;

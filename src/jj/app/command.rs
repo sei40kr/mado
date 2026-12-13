@@ -173,6 +173,17 @@ impl From<Shared> for Command {
 }
 
 /// The built-in bindings. User config is merged on top of these.
+/// Buffer kinds by the name config uses for them (`[jj.keys.<name>]`).
+pub const BUFFERS: &[(&str, BufferKind)] = &[
+    ("status", BufferKind::Status),
+    ("log", BufferKind::Log),
+    ("revision", BufferKind::Revision),
+    ("diff", BufferKind::Diff),
+    ("op-log", BufferKind::OpLog),
+    ("op-show", BufferKind::OpShow),
+    ("process-log", BufferKind::ProcessLog),
+];
+
 pub fn default_keymaps() -> Keymaps<BufferKind, Command> {
     use Command::{AbandonOrRestore, Absorb, Duplicate, Edit, Evolog, OpLog, OpRestore, Redo};
     use Command::{Split, Transient, Undo};
