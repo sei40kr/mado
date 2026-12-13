@@ -1,11 +1,12 @@
-//! TAB on a log revision shows the files it changed, read through the
-//! port the first time it opens; the tree is rebuilt when they land.
+//! TAB on a log revision shows the files it changed, and on an operation
+//! what it did; each is read through the port the first time it opens, and
+//! the tree is rebuilt when the read lands.
 
 use std::thread;
 
 use crate::jj::app::build;
-use crate::jj::op::{CommitId, DiffQuery, DiffRange, Revset};
-use crate::jj::types::FileDiff;
+use crate::jj::op::{CommitId, DiffQuery, DiffRange, OperationId, Revset};
+use crate::jj::types::{FileDiff, OpSummary};
 use crate::ui::command::FoldCmd;
 
 use super::section::SectionValue;
@@ -25,15 +26,45 @@ impl App {
             return;
         };
         let opened = buf.pane.section_at_cursor().filter(|s| !s.collapsed);
-        let commit_id = match (buf.kind, opened.map(|s| &s.value)) {
-            (BufferKind::Log, Some(SectionValue::Revision { commit_id, .. })) => commit_id.clone(),
-            _ => return,
-        };
-        if buf.files.contains_key(&commit_id) {
-            return;
+        match (buf.kind, opened.map(|s| &s.value)) {
+            (BufferKind::Log, Some(SectionValue::Revision { commit_id, .. }))
+                if !buf.files.contains_key(commit_id) =>
+            {
+                let commit_id = commit_id.clone();
+                buf.files.insert(commit_id.clone(), None);
+                self.load_files(commit_id);
+            }
+            (BufferKind::OpLog, Some(SectionValue::Operation { op_id }))
+                if !buf.summaries.contains_key(op_id) =>
+            {
+                let op = op_id.clone();
+                buf.summaries.insert(op.clone(), None);
+                self.load_summary(op);
+            }
+            _ => {}
         }
-        buf.files.insert(commit_id.clone(), None);
-        self.load_files(commit_id);
+    }
+
+    fn load_summary(&self, op: OperationId) {
+        let jj = self.jj.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let summary = jj.op_summary(&op).unwrap_or_default();
+            let _ = tx.send(Event::SummaryReady { op, summary }.into());
+        });
+    }
+
+    /// An operation's summary arrived: show it in the op log.
+    pub(super) fn on_summary_ready(&mut self, op: OperationId, summary: OpSummary) {
+        let Some(i) = self
+            .buffers
+            .iter()
+            .rposition(|b| b.summaries.contains_key(&op))
+        else {
+            return;
+        };
+        self.buffers[i].summaries.insert(op, Some(summary));
+        self.rebuild_op_log(i);
     }
 
     fn load_files(&self, commit_id: CommitId) {
@@ -78,13 +109,81 @@ mod tests {
     use crate::jj::app::tests::{app, recv};
     use crate::jj::fake::Call;
     use crate::jj::op::{DiffQuery, DiffRange, LogQuery, LogScope, RepoPath, Revset};
-    use crate::jj::types::{FileDiff, Hunk, LogRow};
+    use crate::jj::types::{FileDiff, Hunk, LogRow, OpCommit, OpEntry, OpLogRow};
     use crate::theme::Theme;
     use crate::ui::command::{FoldCmd, Shared};
 
     use super::super::command::Command;
     use super::super::section::SectionValue;
     use super::*;
+
+    fn op(id: &str, description: &str, time: &str, is_current: bool) -> OpLogRow {
+        OpLogRow::Op(OpEntry {
+            graph: if is_current { "@  " } else { "○  " }.into(),
+            id: OperationId::parse(id).unwrap(),
+            description: description.into(),
+            time: time.into(),
+            is_current,
+        })
+    }
+
+    #[test]
+    fn tab_on_an_operation_reads_and_shows_what_it_did() {
+        let (mut app, fake, rx) = app();
+        app.theme = Theme::preset("tokyo-night").unwrap();
+        let rows = vec![
+            op(
+                "3f9a1c2b4d5e",
+                "snapshot working copy",
+                "12 seconds ago",
+                true,
+            ),
+            op(
+                "8e7d6c5b4a39",
+                "rebase commit a7b8c9d0 and descendants",
+                "1 minute ago",
+                false,
+            ),
+            op(
+                "c4d5e6f7a8b9",
+                "describe commit 1a0b9c8d",
+                "4 minutes ago",
+                false,
+            ),
+            op("b3c4d5e6f7a8", "new empty commit", "9 minutes ago", false),
+            op("000000000000", "", "2 weeks ago", false),
+        ];
+        app.on_op_log_ready(rows, false);
+        let pane = &mut app.buffers.last_mut().unwrap().pane;
+        pane.seek(
+            |v| matches!(v, SectionValue::Operation { op_id } if op_id.as_str() == "c4d5e6f7a8b9"),
+        );
+
+        app.dispatch(Command::Shared(Shared::Fold(FoldCmd::Toggle)));
+        let Event::SummaryReady { op, .. } = recv(&rx) else {
+            panic!("expected the summary read");
+        };
+        assert_eq!(fake.calls(), vec![Call::OpSummary(op.clone())]);
+        let summary = OpSummary {
+            args: Some(r#"jj describe -m "feat(ui): bottom-sheet transient""#.into()),
+            commits: vec![
+                OpCommit {
+                    added: true,
+                    change_id: "wsmtpqzk".into(),
+                    commit_id: "6b5c4d3e".into(),
+                    rest: "feat(ui): bottom-sheet transient".into(),
+                },
+                OpCommit {
+                    added: false,
+                    change_id: "wsmtpqzk/1".into(),
+                    commit_id: "1a0b9c8d".into(),
+                    rest: "(hidden) (no description set)".into(),
+                },
+            ],
+        };
+        app.update(Event::SummaryReady { op, summary });
+        insta::assert_snapshot!(render_at(&mut app, 100, 12));
+    }
 
     fn file(path: &str, lines: &[&str], is_new: bool) -> FileDiff {
         let mut f = FileDiff::new(RepoPath::parse(path).unwrap());

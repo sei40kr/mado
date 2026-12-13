@@ -11,8 +11,10 @@ use ratatui::text::{Line, Span};
 
 use crate::jj::Outcome;
 use crate::jj::app::section::{Group, Section, SectionValue};
-use crate::jj::op::{BookmarkRef, CommitId, LogQuery, LogScope, Revset};
-use crate::jj::types::{DiffArea, FileDiff, LogRow, OpLogRow, RevEntry, StatusSnapshot};
+use crate::jj::op::{BookmarkRef, CommitId, LogQuery, LogScope, OperationId, Revset};
+use crate::jj::types::{
+    DiffArea, FileDiff, LogRow, OpEntry, OpLogRow, OpSummary, RevEntry, StatusSnapshot,
+};
 use crate::theme::Theme;
 use crate::ui::diff;
 
@@ -769,8 +771,19 @@ fn log_header(t: &Theme, query: &LogQuery) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Operation log buffer: operations as top-level sections.
-pub fn build_op_log(t: &Theme, rows: &[OpLogRow]) -> Section {
+/// What TAB has opened in the op log, by operation; `None` while the read
+/// is in flight.
+pub type OpSummaries = HashMap<OperationId, Option<OpSummary>>;
+
+/// Operation log buffer: operations as top-level sections, each folded to
+/// its line. Opening one shows its summary: those loaded, else a note that
+/// it is loading. The operation `undo_key` returns to carries a chip.
+pub fn build_op_log(
+    t: &Theme,
+    rows: &[OpLogRow],
+    summaries: &OpSummaries,
+    undo_key: Option<&str>,
+) -> Section {
     let mut root = Section::root();
     root.compact = true;
     root.body_fill = Some(t.header_bg);
@@ -778,43 +791,146 @@ pub fn build_op_log(t: &Theme, rows: &[OpLogRow]) -> Section {
         "Operation log".to_string(),
         heading_style().fg(t.header_fg).bg(t.header_bg),
     )));
+    let width = rows
+        .iter()
+        .map(|r| match r {
+            OpLogRow::Op(op) => op.graph.chars().count(),
+            OpLogRow::Graph(g) => g.chars().count(),
+        })
+        .max()
+        .unwrap_or(0);
+    let mut after_current = false;
     for row in rows {
         match row {
             OpLogRow::Op(op) => {
-                let graph_style = if op.is_current {
-                    Style::new().fg(t.working_copy).bold()
-                } else {
-                    Style::new().fg(t.graph).dim()
-                };
+                // shortcut: `undo` right after an undo goes further back than
+                // the next row; read the undo chain if that case matters.
+                let returns_here = std::mem::replace(&mut after_current, op.is_current);
+                let chip = undo_key.filter(|_| returns_here);
                 let mut sec = Section::new(
                     0,
                     &format!("op:{}", op.id),
                     SectionValue::Operation {
                         op_id: op.id.clone(),
                     },
-                    Line::from(vec![
-                        Span::styled(op.graph.clone(), graph_style),
-                        Span::styled(op.id.to_string(), Style::new().fg(t.op_id)),
-                        Span::raw(" "),
-                        Span::raw(op.description.clone()),
-                    ]),
+                    op_line(t, op, width, chip),
                 );
                 sec.margin = Some(Line::from(Span::styled(
                     op.time.clone(),
                     Style::new().fg(t.log_date),
                 )));
+                sec.crumb = Some(op.id.as_str().chars().take(8).collect());
+                let graph: String = op
+                    .graph
+                    .chars()
+                    .map(|c| if is_edge(c) { c } else { '│' })
+                    .collect();
+                let lead = under(t, &graph, width);
+                let summary = summaries.get(&op.id).cloned().flatten();
+                for line in summary_lines(t, &lead, summary.as_ref()) {
+                    sec.push_body(line);
+                }
+                sec.collapsed = true;
                 root.children.push(sec);
             }
             OpLogRow::Graph(g) => {
-                let line = Line::from(Span::styled(g.clone(), Style::new().fg(t.graph).dim()));
+                let line = graph_line(t, g, width);
                 match root.children.last_mut() {
-                    Some(last) => last.push_body(line),
+                    Some(last) => {
+                        let line = Rc::new(line);
+                        last.folded_body.push(line.clone());
+                        last.body.push(line);
+                    }
                     None => root.push_body(line),
                 }
             }
         }
     }
     root
+}
+
+/// An operation's line: the graph with the current one's node lit, its id,
+/// what it did, and the chip when `undo` returns to it.
+fn op_line(t: &Theme, op: &OpEntry, width: usize, undo_key: Option<&str>) -> Line<'static> {
+    let node = if op.is_current {
+        Style::new().fg(t.working_copy).bold()
+    } else {
+        Style::new().fg(t.graph).dim()
+    };
+    let mut spans = vec![Span::raw(INDENT)];
+    spans.extend(graph_spans(t, &op.graph, width, node));
+    spans.extend(op_id_spans(t, op.id.as_str()));
+    spans.push(Span::raw("  "));
+    let description = if op.is_current {
+        Style::new().bold()
+    } else if op.id.as_str().bytes().all(|b| b == b'0') {
+        Style::new().dim()
+    } else {
+        Style::new()
+    };
+    spans.push(Span::styled(op.description.clone(), description));
+    if let Some(key) = undo_key {
+        spans.push(Span::raw("  "));
+        spans.push(chip(
+            &format!("↶ {key} returns here"),
+            Style::new().fg(t.badge_fg).bg(t.badge_bg),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// What an opened operation shows, each line after `lead`: the command that
+/// ran it, then the commits it added (+) and hid (−). `None` while it loads.
+fn summary_lines(
+    t: &Theme,
+    lead: &[Span<'static>],
+    summary: Option<&OpSummary>,
+) -> Vec<Line<'static>> {
+    let line = |rest: Vec<Span<'static>>| Line::from([lead.to_vec(), rest].concat());
+    let dim = Style::new().dim();
+    let Some(summary) = summary else {
+        return vec![line(vec![Span::styled("loading…", dim)])];
+    };
+    let mut out = Vec::new();
+    if let Some(args) = &summary.args {
+        out.push(line(vec![
+            Span::styled("args  ", dim),
+            Span::raw(args.clone()),
+        ]));
+    }
+    if summary.commits.is_empty() {
+        out.push(line(vec![Span::styled("no commits changed", dim)]));
+        return out;
+    }
+    if summary.args.is_some() {
+        out.push(line(Vec::new()));
+    }
+    for c in &summary.commits {
+        let (sign, style) = if c.added {
+            ("+", Style::new().fg(t.diff_add))
+        } else {
+            ("−", Style::new().fg(t.diff_remove))
+        };
+        let mut spans = vec![
+            Span::styled(sign, style),
+            Span::raw(" "),
+            Span::styled("○ ", Style::new().fg(t.graph)),
+            Span::styled(c.change_id.clone(), Style::new().fg(t.change_id)),
+            Span::raw(" "),
+            Span::styled(c.commit_id.clone(), Style::new().fg(t.commit_id)),
+            Span::raw("  "),
+        ];
+        // jj puts its labels first: "(hidden) (empty) subject".
+        let mut rest = c.rest.as_str();
+        while let Some(end) = rest.strip_prefix('(').and_then(|r| r.find(')')) {
+            let (label, tail) = rest.split_at(end + 2);
+            spans.push(Span::styled(format!("{label} "), dim.italic()));
+            rest = tail.trim_start();
+        }
+        spans.push(Span::raw(rest.to_string()));
+        out.push(line(spans));
+    }
+    out
 }
 
 /// Plain-text buffer (`jj op show` output).
@@ -1231,14 +1347,21 @@ pub(super) mod tests {
             }),
             OpLogRow::Graph("│".into()),
         ];
-        let root = build_op_log(&t, &rows);
+        let root = build_op_log(&t, &rows, &OpSummaries::new(), Some("u"));
         assert_eq!(
             root.children[0].value,
             SectionValue::Operation {
                 op_id: OperationId::parse("abc123").unwrap()
             }
         );
-        assert_eq!(root.children[0].body[0].to_string(), "│");
+        // Folded, the graph line still shows; opened, the summary is loading.
+        assert_eq!(root.children[0].folded_body[0].to_string().trim(), "│");
+        let body: Vec<String> = root.children[0]
+            .body
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        assert_eq!(body, ["  │    loading…", "  │  "]);
     }
 
     #[test]

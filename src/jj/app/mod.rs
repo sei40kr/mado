@@ -37,7 +37,9 @@ use crate::jj::app::command::Command;
 use crate::jj::app::menu::TransientAction;
 use crate::jj::app::section::{Section, SectionValue};
 use crate::jj::op::{CommitId, DiffQuery, Invalid, LogQuery, OperationId, RepoPath, Revset};
-use crate::jj::types::{DiffArea, FileDiff, LogRow, OpLogRow, RevisionView, StatusSnapshot};
+use crate::jj::types::{
+    DiffArea, FileDiff, LogRow, OpLogRow, OpSummary, RevisionView, StatusSnapshot,
+};
 use crate::jj::{Jj, JjError, Outcome};
 use crate::theme::Theme;
 use crate::ui::command::{NavCmd, Shared};
@@ -78,6 +80,9 @@ pub struct Buffer {
     /// under them, to rebuild the tree when a read lands.
     pub log_rows: Vec<LogRow>,
     pub files: build::LoadedFiles,
+    /// For an `OpLog` buffer: the same, for operations and their summaries.
+    pub op_rows: Vec<OpLogRow>,
+    pub summaries: build::OpSummaries,
     /// For a `Revision` buffer: the revision it shows, so `g` can reload it.
     pub rev: Option<Revset>,
     pub diff_query: Option<DiffQuery>,
@@ -94,6 +99,8 @@ impl Buffer {
             log_query: None,
             log_rows: Vec::new(),
             files: Default::default(),
+            op_rows: Vec::new(),
+            summaries: Default::default(),
             rev: None,
             diff_query: None,
         }
@@ -152,6 +159,8 @@ pub enum Event {
         commit_id: CommitId,
         files: Vec<FileDiff>,
     },
+    /// What an operation did, for the op log that opened it.
+    SummaryReady { op: OperationId, summary: OpSummary },
 }
 
 impl From<Event> for AppEvent {
@@ -359,6 +368,7 @@ impl App {
             Event::OpLogReady { rows, replace } => self.on_op_log_ready(rows, replace),
             Event::OpShowReady { op, text } => self.on_op_show_ready(op, text),
             Event::FilesReady { commit_id, files } => self.on_files_ready(commit_id, files),
+            Event::SummaryReady { op, summary } => self.on_summary_ready(op, summary),
         }
     }
 

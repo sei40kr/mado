@@ -15,7 +15,7 @@ use super::op::{
     Restore, RestoreDescendants, RestoreSource, Revert, Revset, RunMode, Squash, SquashMessage,
     SquashSource, TagOp, Whitespace, WorkspaceOp,
 };
-use super::types::{LogRow, OpLogRow, RevisionView, StatusSnapshot};
+use super::types::{LogRow, OpLogRow, OpSummary, RevisionView, StatusSnapshot};
 use super::{Jj, JjError, Outcome, parse};
 
 /// Template for one log/evolog row. Starts each record with NUL so the
@@ -462,6 +462,11 @@ impl Jj for JjCli {
 
     fn op_show(&self, op: &OperationId) -> Result<String, JjError> {
         Ok(self.read(&["op", "show", op.as_str()])?.stdout)
+    }
+
+    fn op_summary(&self, op: &OperationId) -> Result<OpSummary, JjError> {
+        let out = self.read(&["op", "show", "--no-graph", op.as_str()])?;
+        Ok(parse::parse_op_show(&out.stdout))
     }
 
     fn describe(&self, op: &Describe, msg: &Message) -> Result<Outcome, JjError> {

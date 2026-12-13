@@ -39,6 +39,11 @@ impl App {
     /// The key bound to `cmd` in the buffer in front, for hints.
     pub(super) fn key_for(&self, cmd: Command) -> Option<String> {
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
+        self.key_in(kind, cmd)
+    }
+
+    /// The key bound to `cmd` in a buffer of `kind`.
+    pub(super) fn key_in(&self, kind: BufferKind, cmd: Command) -> Option<String> {
         self.keymaps
             .local
             .get(&kind)

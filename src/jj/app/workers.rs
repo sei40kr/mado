@@ -11,6 +11,7 @@ use crate::jj::op::{DiffQuery, LogQuery, OperationId, Revset};
 use crate::jj::types::{LogRow, OpLogRow, RevisionView, StatusSnapshot};
 use crate::jj::{Jj, JjError, Outcome};
 
+use super::section::Section;
 use super::{App, Buffer, Event};
 use crate::ui::toast::Toast;
 
@@ -297,16 +298,30 @@ impl App {
 
     pub(super) fn on_op_log_ready(&mut self, rows: Vec<OpLogRow>, replace: bool) {
         self.busy = None;
-        let root = build::build_op_log(&self.theme, &rows);
         let top_is_oplog = self.buffers.last().map(|p| p.kind) == Some(BufferKind::OpLog);
         if replace && top_is_oplog {
-            if let Some(buf) = self.buffers.last_mut() {
-                buf.pane.replace_tree(root);
-            }
+            let top = self.buffers.len() - 1;
+            self.buffers[top].op_rows = rows;
+            self.rebuild_op_log(top);
         } else {
-            self.buffers
-                .push(Buffer::new(BufferKind::OpLog, "operation log".into(), root));
+            let root = self.op_log_tree(&rows, &Default::default());
+            let mut buf = Buffer::new(BufferKind::OpLog, "operation log".into(), root);
+            buf.op_rows = rows;
+            self.buffers.push(buf);
         }
+    }
+
+    /// The op log's tree for `rows`, with the summaries opened so far.
+    fn op_log_tree(&self, rows: &[OpLogRow], summaries: &build::OpSummaries) -> Section {
+        let undo = self.key_in(BufferKind::OpLog, Command::Undo);
+        build::build_op_log(&self.theme, rows, summaries, undo.as_deref())
+    }
+
+    /// Rebuild op log buffer `i` from its rows and summaries.
+    pub(super) fn rebuild_op_log(&mut self, i: usize) {
+        let buf = &self.buffers[i];
+        let root = self.op_log_tree(&buf.op_rows, &buf.summaries);
+        self.buffers[i].pane.replace_tree(root);
     }
 
     pub(super) fn on_op_show_ready(&mut self, op: OperationId, text: String) {

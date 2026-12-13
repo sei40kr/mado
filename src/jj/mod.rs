@@ -20,7 +20,7 @@ use op::{
     NewChange, OperationId, Push, Rebase, Restore, Revert, Revset, Squash, SquashMessage, TagOp,
     WorkspaceOp,
 };
-use types::{LogRow, OpLogRow, RevisionView, StatusSnapshot};
+use types::{LogRow, OpLogRow, OpSummary, RevisionView, StatusSnapshot};
 
 #[derive(Debug, thiserror::Error)]
 pub enum JjError {
@@ -65,6 +65,8 @@ pub trait Jj: Send + Sync {
     fn diff(&self, query: &DiffQuery) -> Result<RevisionView, JjError>;
     fn op_log(&self) -> Result<Vec<OpLogRow>, JjError>;
     fn op_show(&self, op: &OperationId) -> Result<String, JjError>;
+    /// What an operation did, in brief: what TAB shows in the op log.
+    fn op_summary(&self, op: &OperationId) -> Result<OpSummary, JjError>;
 
     // ---- headless mutations ----
     fn describe(&self, op: &Describe, msg: &Message) -> Result<Outcome, JjError>;

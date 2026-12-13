@@ -9,7 +9,7 @@ use super::op::{
     NewChange, OperationId, Push, Rebase, Restore, Revert, Revset, Squash, SquashMessage, TagOp,
     WorkspaceOp,
 };
-use super::types::{LogRow, OpLogRow, RevisionView, StatusSnapshot};
+use super::types::{LogRow, OpLogRow, OpSummary, RevisionView, StatusSnapshot};
 use super::{Jj, JjError, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,7 @@ pub enum Call {
     OpRestore(OperationId),
     Split(Revset),
     RestoreInEditor(Restore, Option<DiffTool>),
+    OpSummary(OperationId),
 }
 
 #[derive(Default)]
@@ -90,6 +91,10 @@ impl Jj for FakeJj {
     }
     fn op_show(&self, _: &OperationId) -> Result<String, JjError> {
         Ok(String::new())
+    }
+    fn op_summary(&self, op: &OperationId) -> Result<OpSummary, JjError> {
+        self.calls.lock().unwrap().push(Call::OpSummary(op.clone()));
+        Ok(OpSummary::default())
     }
     fn describe(&self, op: &Describe, msg: &Message) -> Result<Outcome, JjError> {
         self.record(Call::Describe(op.clone(), Some(msg.clone())))

@@ -119,6 +119,27 @@ pub struct OpEntry {
     pub is_current: bool,
 }
 
+/// What `jj op show` says an operation did, in brief.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpSummary {
+    /// The command line that ran it, when jj recorded one.
+    pub args: Option<String>,
+    /// The commits it added and hid, in jj's order.
+    pub commits: Vec<OpCommit>,
+}
+
+/// One line of an operation's "Changed commits".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpCommit {
+    /// `+` (the commit appeared) rather than `-` (it went hidden).
+    pub added: bool,
+    /// As jj prints it: a hidden change carries a `/n` suffix.
+    pub change_id: String,
+    pub commit_id: String,
+    /// Its labels and subject: "(hidden) (empty) third".
+    pub rest: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpLogRow {
     Op(OpEntry),

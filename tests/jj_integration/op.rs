@@ -33,6 +33,25 @@ fn op_show_describes_an_operation() {
 }
 
 #[test]
+fn op_summary_lists_the_commits_an_operation_changed() {
+    let repo = Repo::init().describe("before");
+    let repo = repo.describe("after");
+    let current = ops(&repo).into_iter().find(|o| o.is_current).unwrap();
+
+    let summary = repo.cli().op_summary(&current.id).unwrap();
+
+    let args = summary.args.expect("the command line");
+    assert!(args.starts_with("jj describe"), "{args}");
+    let added: Vec<_> = summary.commits.iter().filter(|c| c.added).collect();
+    let hidden: Vec<_> = summary.commits.iter().filter(|c| !c.added).collect();
+    assert_eq!(added.len(), 1, "{:?}", summary.commits);
+    assert!(added[0].rest.ends_with("after"), "{:?}", added[0]);
+    assert_eq!(hidden.len(), 1, "{:?}", summary.commits);
+    assert!(hidden[0].rest.starts_with("(hidden)"), "{:?}", hidden[0]);
+    assert!(hidden[0].rest.ends_with("before"), "{:?}", hidden[0]);
+}
+
+#[test]
 fn op_restore_rolls_the_repo_back() {
     let repo = Repo::init().describe("before");
     let target = ops(&repo).into_iter().find(|o| o.is_current).unwrap();

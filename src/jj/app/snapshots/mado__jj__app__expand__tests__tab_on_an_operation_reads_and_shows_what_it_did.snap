@@ -1,0 +1,16 @@
+---
+source: src/jj/app/expand.rs
+expression: "render_at(&mut app, 100, 12)"
+---
+" Operation log                                                                                      "
+"   @  3f9a1c2b  snapshot working copy                                                12 seconds ago "
+"   ○  8e7d6c5b  rebase commit a7b8c9d0 and descendants   ↶ u returns here              1 minute ago "
+"▎  ○  c4d5e6f7  describe commit 1a0b9c8d                                              4 minutes ago "
+"▎  │    args  jj describe -m "feat(ui): bottom-sheet transient"                                     "
+"▎  │                                                                                                "
+"▎  │    + ○ wsmtpqzk 6b5c4d3e  feat(ui): bottom-sheet transient                                     "
+"▎  │    − ○ wsmtpqzk/1 1a0b9c8d  (hidden) (no description set)                                      "
+"   ○  b3c4d5e6  new empty commit                                                      9 minutes ago "
+"   ○  00000000                                                                          2 weeks ago "
+"                                                                                                    "
+" JJ OP LOG  c4d5e6f7                                          r restore  RET show  u undo  C-r redo "

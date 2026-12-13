@@ -8,7 +8,9 @@
 //! pure graph line ("│", "├─╯", "~").
 
 use super::op::{BookmarkRef, ChangeId, CommitId, OperationId, RepoPath, TagName, WorkspaceName};
-use super::types::{FileDiff, Hunk, LogRow, OpEntry, OpLogRow, RevEntry, WorkspaceRow};
+use super::types::{
+    FileDiff, Hunk, LogRow, OpCommit, OpEntry, OpLogRow, OpSummary, RevEntry, WorkspaceRow,
+};
 
 /// Starts a description continuation line in `LOG_TEMPLATE` output; the text
 /// before it is the graph prefix.
@@ -109,6 +111,41 @@ fn parse_op_line(line: &str) -> Option<OpEntry> {
         time: f.next().unwrap_or("").to_string(),
         is_current: f.next().unwrap_or("").contains('@'),
     })
+}
+
+/// Parse `jj op show --no-graph`: the `args:` line and the `+` / `-` lines
+/// under "Changed commits:". The other sections (working copy, bookmarks)
+/// are left out.
+pub fn parse_op_show(text: &str) -> OpSummary {
+    let mut summary = OpSummary::default();
+    let mut in_commits = false;
+    for line in text.lines() {
+        if let Some(args) = line.strip_prefix("args: ") {
+            summary.args.get_or_insert_with(|| args.to_string());
+            continue;
+        }
+        let added = match line.as_bytes().first() {
+            Some(b'+') => true,
+            Some(b'-') => false,
+            _ => {
+                in_commits = line == "Changed commits:";
+                continue;
+            }
+        };
+        if !in_commits {
+            continue;
+        }
+        let mut words = line[1..].trim_start().splitn(3, ' ');
+        if let (Some(change_id), Some(commit_id)) = (words.next(), words.next()) {
+            summary.commits.push(OpCommit {
+                added,
+                change_id: change_id.to_string(),
+                commit_id: commit_id.to_string(),
+                rest: words.next().unwrap_or("").to_string(),
+            });
+        }
+    }
+    summary
 }
 
 /// Parse `jj bookmark list -T '...'` output: `name NUL remote` per line.
@@ -381,6 +418,56 @@ mod tests {
         assert_eq!(shown, ["main", "main@origin", "feature"]);
         assert!(matches!(bms[0], BookmarkRef::Local(_)));
         assert!(matches!(bms[1], BookmarkRef::Remote(_)));
+    }
+
+    #[test]
+    fn op_show_keeps_the_args_and_the_changed_commits() {
+        let raw = "\
+aadb51388bf1 ada@host default@ now, lasted 9 milliseconds
+rebase commit cce51fcbe54f84a33b3a4668ad3e455801136b8b
+args: jj rebase -r 'description(third)' -d main
+
+Changed commits:
++ qxqwvvkp ab443e5c (empty) third
+- qxqwvvkp/1 cce51fcb (hidden) (empty) third
+
+Changed working copy default@:
++ qxqwvvkp ab443e5c (empty) third
+- lnvrtuln 3e7ef082 feat | second
+
+Changed local bookmarks:
+feat:
++ lnvrtuln 3e7ef082 feat | second
+- (absent)
+";
+        let summary = parse_op_show(raw);
+        assert_eq!(
+            summary.args.as_deref(),
+            Some("jj rebase -r 'description(third)' -d main")
+        );
+        assert_eq!(
+            summary.commits,
+            [
+                OpCommit {
+                    added: true,
+                    change_id: "qxqwvvkp".into(),
+                    commit_id: "ab443e5c".into(),
+                    rest: "(empty) third".into(),
+                },
+                OpCommit {
+                    added: false,
+                    change_id: "qxqwvvkp/1".into(),
+                    commit_id: "cce51fcb".into(),
+                    rest: "(hidden) (empty) third".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn op_show_without_changes_has_no_commits() {
+        let raw = "000000000000 root()\n\n";
+        assert_eq!(parse_op_show(raw), OpSummary::default());
     }
 
     #[test]
