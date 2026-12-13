@@ -26,6 +26,14 @@ pub enum TransientAction {
     Fetch(super::ops::fetch::FetchAction, crate::git::op::FetchOptions),
     Merge(super::ops::merge::MergeAction, crate::git::op::MergeOptions),
     MergeAbort,
+    Rebase(
+        super::ops::rebase::RebaseAction,
+        super::ops::rebase::RebaseChoices,
+    ),
+    RebaseEditTodo,
+    /// Continue, skip or abort the rebase, cherry-pick or revert git
+    /// stopped in.
+    Sequencer(crate::git::op::Sequencer, crate::git::op::SequencerStep),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

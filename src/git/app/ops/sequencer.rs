@@ -1,5 +1,9 @@
-//! What the in-progress menus share: whether git stopped in an operation.
+//! What the in-progress menus share: whether git stopped in an operation,
+//! and continue, skip or abort for a stopped rebase, cherry-pick or revert.
+//! Continuing commits the resolved conflict, which can open `$EDITOR`, so
+//! it takes the foreground; abort confirms first.
 
+use crate::git::op::{Op, Sequencer, SequencerStep};
 use crate::git::types::RepoState;
 
 use super::super::App;
@@ -19,5 +23,30 @@ impl App {
             self.message = Some(format!("no {word} in progress"));
         }
         stopped
+    }
+
+    pub(in crate::git::app) fn sequencer_action(&mut self, seq: Sequencer, step: SequencerStep) {
+        let (state, word) = match seq {
+            Sequencer::Rebase => (RepoState::Rebasing, "rebase"),
+            Sequencer::CherryPick => (RepoState::CherryPicking, "cherry-pick"),
+            Sequencer::Revert => (RepoState::Reverting, "revert"),
+        };
+        if !self.require_stopped(state, word) {
+            return;
+        }
+        let op = Op::Sequencer(seq, step);
+        match step {
+            SequencerStep::Continue => {
+                self.request_editor(format!("{word} continue"), move |git| {
+                    git.run_in_editor(&op)
+                });
+            }
+            SequencerStep::Skip => self.run_op(format!("{word} skip"), op),
+            SequencerStep::Abort => self.confirm_op(
+                format!("Abort the {word} in progress?"),
+                format!("abort {word}"),
+                op,
+            ),
+        }
     }
 }

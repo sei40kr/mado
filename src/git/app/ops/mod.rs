@@ -8,6 +8,7 @@ pub(super) mod fetch;
 pub(super) mod merge;
 pub(super) mod pull;
 pub(super) mod push;
+pub(super) mod rebase;
 pub(super) mod remote;
 mod sequencer;
 #[cfg(test)]
@@ -36,6 +37,10 @@ impl App {
                 Box::new(TransientState::new(&merge::MERGE_IN_PROGRESS))
             }
             Menu::Merge => Box::new(TransientState::new(&merge::MERGE)),
+            Menu::Rebase if self.stopped(RepoState::Rebasing) => {
+                Box::new(TransientState::new(&rebase::REBASE_IN_PROGRESS))
+            }
+            Menu::Rebase => Box::new(TransientState::new(&rebase::REBASE)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -73,6 +78,9 @@ impl App {
             TransientAction::Fetch(action, options) => self.fetch_action(action, options),
             TransientAction::Merge(action, options) => self.merge_action(action, options),
             TransientAction::MergeAbort => self.merge_abort(),
+            TransientAction::Rebase(action, choices) => self.rebase_action(action, choices),
+            TransientAction::RebaseEditTodo => self.rebase_edit_todo(),
+            TransientAction::Sequencer(seq, step) => self.sequencer_action(seq, step),
         }
     }
 

@@ -13,7 +13,6 @@ use super::{App, Buffer, BufferKind, TodoState, TodoTarget, build};
 
 impl App {
     /// Open the editor on `entries`; confirming runs `target`.
-    #[expect(dead_code, reason = "the rebase menu opens it once ported")]
     pub(super) fn open_todo_editor(
         &mut self,
         title: String,
@@ -28,7 +27,6 @@ impl App {
 
     /// Edit the remaining todo of the rebase in progress. A plan the editor
     /// cannot represent (exec, break, ...) goes to `$EDITOR` instead.
-    #[expect(dead_code, reason = "the rebase menu opens it once ported")]
     pub(super) fn edit_todo_in_progress(&mut self) {
         match self.git.rebase_todo() {
             Some(entries) => self.open_todo_editor(
