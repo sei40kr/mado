@@ -50,6 +50,7 @@ pub enum TransientAction {
         super::ops::submodule::SubmoduleAction,
         super::ops::submodule::SubmoduleChoices,
     ),
+    Worktree(super::ops::worktree::WorktreeAction, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

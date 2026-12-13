@@ -21,6 +21,7 @@ pub(super) mod tag;
 #[cfg(test)]
 mod testing;
 pub(super) mod variable;
+pub(super) mod worktree;
 
 use crate::git::op::List;
 use crate::git::types::RepoState;
@@ -61,6 +62,7 @@ impl App {
             Menu::Tag => Box::new(TransientState::new(&tag::TAG)),
             Menu::Log => Box::new(TransientState::new(&log::LOG)),
             Menu::Submodule => Box::new(TransientState::new(&submodule::SUBMODULE)),
+            Menu::Worktree => Box::new(TransientState::new(&worktree::WORKTREE)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -116,6 +118,7 @@ impl App {
             TransientAction::Tag(action, options) => self.tag_action(action, options),
             TransientAction::Log(action, options) => self.log_action(action, options),
             TransientAction::Submodule(action, choices) => self.submodule_action(action, choices),
+            TransientAction::Worktree(action, force) => self.worktree_action(action, force),
         }
     }
 
