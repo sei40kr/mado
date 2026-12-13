@@ -12,8 +12,9 @@ use ratatui::text::{Line, Span};
 use crate::jj::app::build;
 use crate::jj::app::menu::TransientAction;
 use crate::jj::op::{CommitId, EmptiedCommits, Rebase, RebaseKind, Revset};
-use crate::jj::types::{LogRow, RevEntry, rev_candidates};
+use crate::jj::types::{LogRow, RevEntry};
 use crate::theme::Theme;
+use crate::ui::input::Candidate;
 use crate::ui::render::MenuExtras;
 use crate::ui::sheet::SheetGroup;
 
@@ -36,40 +37,83 @@ pub struct Moves {
 impl App {
     pub(super) fn rebase_action(&mut self, kind: RebaseKind, emptied: EmptiedCommits) {
         let rev = self.rev_at_point();
-        let what = match kind {
-            RebaseKind::Revision => format!("{rev}"),
-            RebaseKind::WithDescendants => format!("{rev} and descendants"),
-            RebaseKind::Branch => format!("branch of {rev}"),
+        let scope = match kind {
+            RebaseKind::Revision => "revision",
+            RebaseKind::WithDescendants => "with descendants",
+            RebaseKind::Branch => "whole branch",
         };
-        let candidates: Vec<String> = rev_candidates(self.snapshot.as_ref())
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        self.input = Some(Input::picker(
-            format!("Rebase {what} onto"),
-            candidates,
-            move |app, dest| {
-                let Some(onto) = app.accept(Revset::parse(&dest)) else {
-                    return;
-                };
-                let op = Rebase {
-                    kind,
-                    rev,
-                    onto,
-                    emptied,
-                };
-                app.run_bg(format!("rebase {} onto {}", op.rev, op.onto), move |jj| {
-                    jj.rebase(&op)
-                });
-            },
-        ));
+        let jj = self.jj.clone();
+        let source = rev.clone();
+        let preview = move |dest: &str| {
+            let onto = Revset::parse(dest).or_else(|_| Revset::parse("‹destination›"));
+            Some(jj.rebase_command_line(&Rebase {
+                kind,
+                rev: source.clone(),
+                onto: onto.ok()?,
+                emptied,
+            }))
+        };
+        let input = Input::picker("Onto", self.destinations(&rev), move |app, dest| {
+            let Some(onto) = app.accept(Revset::parse(&dest)) else {
+                return;
+            };
+            let op = Rebase {
+                kind,
+                rev,
+                onto,
+                emptied,
+            };
+            app.run_bg(format!("rebase {} onto {}", op.rev, op.onto), move |jj| {
+                jj.rebase(&op)
+            });
+        });
+        self.input = Some(
+            input
+                .crumbs(["Rebase", scope, "destination"])
+                .fallback("passes the input as a revset")
+                .preview(preview),
+        );
     }
 
-    /// Take the revisions near point and read which of them `-s` and `-b`
-    /// would move. `-b` moves the branch relative to its destination, which
-    /// is not picked yet: trunk() stands in for it.
-    pub(super) fn load_moves(&mut self) {
-        let rows: Vec<RevEntry> = match self.buffers.last() {
+    /// Where `source` can go: bookmarks, the revisions in view and tags,
+    /// each described by the revision it names when that is in view.
+    fn destinations(&self, source: &Revset) -> Vec<Candidate> {
+        let t = &self.theme;
+        let mut revs = self.revisions_in_view();
+        if let Some(s) = &self.snapshot {
+            revs.extend(s.working_copy.iter().chain(&s.parents).cloned());
+        }
+        let (bookmarks, tags) = self
+            .snapshot
+            .as_ref()
+            .map_or((&[][..], &[][..]), |s| (&s.bookmarks[..], &s.tags[..]));
+        let mut out = Vec::new();
+        for b in bookmarks {
+            let at = revs.iter().find(|e| e.bookmarks.contains(b));
+            out.push(destination(t, b.to_string(), "Bookmarks", at, true));
+        }
+        let mut seen = Vec::new();
+        for e in &revs {
+            if e.change_id.as_str() == source.as_str() || seen.contains(&&e.commit_id) {
+                continue;
+            }
+            seen.push(&e.commit_id);
+            let value = e.change_id.to_string();
+            out.push(destination(t, value, "Revisions", Some(e), false));
+        }
+        for tag in tags {
+            let at = revs
+                .iter()
+                .find(|e| e.tags.split(' ').any(|n| n == tag.as_str()));
+            out.push(destination(t, tag.to_string(), "Tags", at, true));
+        }
+        out
+    }
+
+    /// The revisions the buffer in front lists: its log rows, or the
+    /// status buffer's Log Graph.
+    fn revisions_in_view(&self) -> Vec<RevEntry> {
+        match self.buffers.last() {
             Some(b) if b.kind == BufferKind::Log => b.log_rows.as_slice(),
             _ => self.snapshot.as_ref().map_or(&[][..], |s| s.log.as_slice()),
         }
@@ -78,7 +122,14 @@ impl App {
             LogRow::Rev(e) => Some(e.clone()),
             LogRow::Graph(_) => None,
         })
-        .collect();
+        .collect()
+    }
+
+    /// Take the revisions near point and read which of them `-s` and `-b`
+    /// would move. `-b` moves the branch relative to its destination, which
+    /// is not picked yet: trunk() stands in for it.
+    pub(super) fn load_moves(&mut self) {
+        let rows = self.revisions_in_view();
         let at_point = match self.buffers.last().map(|b| b.pane.value_at_cursor()) {
             Some(SectionValue::Revision { commit_id, .. }) => Some(commit_id),
             _ => None,
@@ -174,6 +225,61 @@ impl App {
             preview: Some(merge_words(&lines)),
         })
     }
+}
+
+/// A destination in the picker: `rev`, when known, gives its glyph, id
+/// (unless `value` is that id), subject and date, and the preview beside the
+/// list: ids, chips, author and date, and the subject.
+fn destination(
+    t: &Theme,
+    value: String,
+    group: &str,
+    rev: Option<&RevEntry>,
+    with_id: bool,
+) -> Candidate {
+    let mut c = Candidate::new(value);
+    c.group = Some(group.to_string());
+    let Some(e) = rev else {
+        return c;
+    };
+    let glyph = Span::styled(build::node_glyph(e), build::node_style(t, e));
+    let mut meta = vec![glyph.clone(), Span::raw(" ")];
+    if with_id {
+        meta.extend(build::change_id_spans(t, e));
+        meta.push(Span::raw("  "));
+    }
+    meta.push(build::subject_span(t, e));
+    c.meta = Line::from(meta);
+    if !e.is_root {
+        c.date = build::short_age(&e.date);
+    }
+    let mut ids = vec![glyph, Span::raw(" ")];
+    ids.extend(build::rev_ids(t, e));
+    let mut chips = vec![Span::raw(" ")];
+    for b in &e.bookmarks {
+        chips.extend([Span::raw(" "), build::bookmark_chip(t, b)]);
+    }
+    for tag in e.tags.split_whitespace() {
+        chips.extend([Span::raw(" "), build::tag_chip(t, tag)]);
+    }
+    let byline = Line::from(vec![
+        Span::raw("  "),
+        Span::styled(e.author.clone(), Style::new().fg(t.log_author)),
+        Span::styled(" · ", Style::new().dim()),
+        Span::styled(e.date.clone(), Style::new().fg(t.log_date)),
+    ]);
+    let subject = build::subject_span(t, e);
+    c.preview = [
+        Some(Line::from(ids)),
+        (chips.len() > 1).then(|| Line::from(chips)),
+        Some(byline),
+        Some(Line::default()),
+        Some(Line::from(vec![Span::raw("  "), subject.bold()])),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    c
 }
 
 /// Command lines that differ only in some words, as one: `-r|-s|-b`.
@@ -299,6 +405,46 @@ mod tests {
             branch: ids(&["3f2e1a9b", "a7b8c9d0", "e1f2a3b4"]),
         });
         insta::assert_snapshot!(render_at(&mut app, 100, 30));
+    }
+
+    /// The canvas's status buffer with the destination picker open for
+    /// `-s` at point, `typed` in its prompt.
+    fn picking(typed: &str) -> App {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut app, _fake, _rx) = canvas_parts();
+        app.rebase_action(RebaseKind::WithDescendants, EmptiedCommits::Keep);
+        for c in typed.chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app
+    }
+
+    #[test]
+    fn the_destination_picker_groups_bookmarks_revisions_and_tags() {
+        let mut app = picking("");
+        let input = app.input.as_ref().unwrap();
+        assert_eq!(
+            input.state.filtered(),
+            [
+                "main",
+                "main@origin",
+                "sheet-ui",
+                "kpqxywon",
+                "vruxwmqv",
+                "wsmtpqzk",
+                "zzmnrlox",
+                "qlnswmto",
+                "rrkuyxpv",
+                "v0.1.0",
+            ]
+        );
+        insta::assert_snapshot!(render_at(&mut app, 80, 30));
+    }
+
+    #[test]
+    fn the_destination_picker_previews_the_selection_when_wide() {
+        let mut app = picking("ma");
+        insta::assert_snapshot!(render_at(&mut app, 160, 30));
     }
 
     #[test]

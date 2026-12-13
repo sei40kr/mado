@@ -183,7 +183,7 @@ pub(crate) mod tests {
     use crate::jj::app::section::SectionValue;
     use crate::jj::app::tests::app;
     use crate::jj::fake::FakeJj;
-    use crate::jj::op::{BookmarkRef, ChangeId, CommitId, RepoPath};
+    use crate::jj::op::{BookmarkRef, ChangeId, CommitId, RepoPath, TagName};
     use crate::jj::types::{FileDiff, Hunk, LogRow, RevEntry, StatusSnapshot};
     use crate::theme::Theme;
 
@@ -317,6 +317,10 @@ pub(crate) mod tests {
                 LogRow::Rev(release),
                 LogRow::Graph("~  (elided revisions)".into()),
             ],
+            bookmarks: ["main", "main@origin", "sheet-ui"]
+                .map(|b| BookmarkRef::parse(b).unwrap())
+                .to_vec(),
+            tags: vec![TagName::parse("v0.1.0").unwrap()],
             ..StatusSnapshot::default()
         }
     }
