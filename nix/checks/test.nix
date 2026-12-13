@@ -16,5 +16,9 @@ craneLib.cargoTest (
       pkgs.git
       pkgs.jujutsu
     ];
+    # jj keeps per-repo secure config under $HOME, which the build sandbox leaves unwritable.
+    preCheck = ''
+      export HOME=$(mktemp -d)
+    '';
   }
 )
