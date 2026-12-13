@@ -1,0 +1,5 @@
+---
+source: src/git/cli.rs
+expression: display_cmd(&log_args(&reflog))
+---
+git log --format=%h%x1f%D%x1f%s%x1f%an%x1f%ar -n 256 -L1,5:src/main.rs --walk-reflogs HEAD

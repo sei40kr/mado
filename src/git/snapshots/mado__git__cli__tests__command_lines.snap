@@ -1,0 +1,39 @@
+---
+source: src/git/cli.rs
+expression: lines
+---
+git add -- 'a b.txt'
+git add -u
+git restore --staged -- .
+git rm --cached -r -q -- x
+git apply --cached -R --recount --whitespace=nowarn <patch
+git apply -R --recount --whitespace=nowarn <patch
+git restore -- .
+git restore --staged --worktree -- a old
+git clean -f -d -- junk/
+git commit --squash=HEAD~2 --no-edit --all --signoff
+git commit --amend --no-edit
+git checkout -b topic main
+git branch --delete --force topic
+git merge --no-commit --no-ff -Xdiff-algorithm=patience topic
+git rebase --interactive --autostash --onto main abc1234 <<plan pick abc1234 one; drop def5678 two
+GIT_SEQUENCE_EDITOR=true git rebase --interactive --autosquash --autostash --root
+git cherry-pick --skip
+git rebase --edit-todo <<plan pick abc1234 one; drop def5678 two
+git cherry-pick --no-commit --mainline=1 abc
+git revert --edit abc
+git reset HEAD~1 -- :/
+git restore --source HEAD~1 --worktree -- :/
+git stash push --staged
+git stash push --all
+git stash pop stash@{2}
+git tag --annotate v1 HEAD
+git push -v --force-with-lease origin main:refs/heads/main
+git pull --rebase origin main
+git fetch --prune --all
+git submodule deinit --force -- vendor/lib && git rm --force -- vendor/lib
+git worktree add -b wip '../wip tree' main
+git branch --unset-upstream main
+git config -- remote.origin.tagOpt --no-tags
+git config --unset pull.rebase
+git merge --no-edit topic && git branch --delete topic
