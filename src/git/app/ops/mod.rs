@@ -3,6 +3,7 @@
 
 pub(super) mod branch;
 mod commit;
+pub(super) mod fetch;
 pub(super) mod pull;
 pub(super) mod push;
 pub(super) mod remote;
@@ -24,6 +25,7 @@ impl App {
             Menu::Remote => self.remote_menu(),
             Menu::Push => Box::new(TransientState::new(&push::PUSH)),
             Menu::Pull => self.pull_menu(),
+            Menu::Fetch => Box::new(TransientState::new(&fetch::FETCH)),
             other => {
                 self.message = Some(format!("the {other:?} menu is not ported yet"));
                 return;
@@ -59,6 +61,7 @@ impl App {
             TransientAction::Remote(action) => self.remote_action(action),
             TransientAction::Push(action, options) => self.push_action(action, options),
             TransientAction::Pull(action, options) => self.pull_action(action, options),
+            TransientAction::Fetch(action, options) => self.fetch_action(action, options),
         }
     }
 

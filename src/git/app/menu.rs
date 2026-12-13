@@ -23,6 +23,7 @@ pub enum TransientAction {
     Remote(super::ops::remote::RemoteAction),
     Push(super::ops::push::PushAction, crate::git::op::PushOptions),
     Pull(super::ops::pull::PullAction, crate::git::op::PullOptions),
+    Fetch(super::ops::fetch::FetchAction, crate::git::op::FetchOptions),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

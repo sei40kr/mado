@@ -1,0 +1,26 @@
+---
+source: src/git/app/ops/fetch.rs
+expression: terminal.backend()
+---
+"Head:     main abc1234 second                                           "
+"Merge:    origin/main (ahead 1, behind 0)                               "
+"                                                                        "
+"Untracked files (1)                                                     "
+"notes.txt                                                               "
+"┌ Fetch ───────────────────────────────────────────────────────────────┐"
+"│Arguments                                                             │"
+"│ -p  --prune                   Prune deleted branches                 │"
+"│ -t  --tags                    Fetch all tags                         │"
+"│ -F  --force                   Force                                  │"
+"│Fetch from                                                            │"
+"│ p   push-remote                                                      │"
+"│ u   upstream                                                         │"
+"│ e   elsewhere                                                        │"
+"│ a   all remotes                                                      │"
+"│Fetch                                                                 │"
+"│ o   another branch                                                   │"
+"│ r   explicit refspec                                                 │"
+"│Configure                                                             │"
+"│ C   variables...                                                     │"
+"└──────────────────────────────────────────────────────────────────────┘"
+" mado:                                                                  "
