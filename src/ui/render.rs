@@ -97,19 +97,42 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
     let bar = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
     let t = s.theme;
 
-    draw_pane(f, &mut s, main);
-    draw_status_bar(f, &mut s, bar);
+    // The sheets, bottom first, each with whether it is dimmed; the buffer
+    // gets the rows above them, so point stays in view.
+    let (sheets, dim_buffer) = overlay(&mut s, main);
+    let keep = if main.height >= 12 { 3 } else { 1 };
+    let covered = sheets
+        .iter()
+        .map(|(sheet, _)| sheet.height())
+        .sum::<u16>()
+        .min(main.height.saturating_sub(keep));
+    let buffer = Rect::new(main.x, main.y, main.width, main.height - covered);
 
-    let dim = |f: &mut Frame| {
-        f.buffer_mut()
-            .set_style(main, Style::new().add_modifier(Modifier::DIM));
-    };
+    draw_pane(f, &mut s, buffer);
+    draw_status_bar(f, &mut s, bar);
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    if dim_buffer {
+        f.buffer_mut().set_style(buffer, dim);
+    }
+    let mut region = main;
+    for (sheet, dimmed) in sheets {
+        let used = sheet::draw(f, t, region, sheet);
+        if dimmed {
+            f.buffer_mut().set_style(used, dim);
+        }
+        region.height = used.y - region.y;
+    }
+    draw_help_if(f, s, area);
+}
+
+/// The sheets the screen shows over the buffer, bottom first, each with
+/// whether it is dimmed, and whether the buffer is.
+fn overlay<V, A>(s: &mut Screen<V, A>, main: Rect) -> (Vec<(Sheet, bool)>, bool) {
+    let t = s.theme;
     if let Some(input) = s.input {
         if input.prompt == SEARCH_PROMPT {
-            draw_search_line(f, &mut s, input, main);
-            return draw_help_if(f, s, area);
+            return (vec![(search_sheet(s, input), false)], false);
         }
-        dim(f);
         let mut flow = input.crumbs.clone();
         if flow.is_empty()
             && let Some(menu) = s.behind
@@ -121,46 +144,40 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
         } else {
             t.input_prompt
         };
-        let sheet = sheet::input_sheet(t, input, flow, rule, main.width, main.height);
-        let used = sheet::draw(f, t, main, sheet);
+        let mut sheets = vec![(
+            sheet::input_sheet(t, input, flow, rule, main.width, main.height),
+            false,
+        )];
         if input.mode == InputMode::Plain
             && let Some(menu) = s.behind
         {
-            let above = Rect::new(main.x, main.y, main.width, used.y - main.y);
-            let shown = sheet::draw(f, t, above, menu_sheet(&s, menu, main.width));
-            f.buffer_mut()
-                .set_style(shown, Style::new().add_modifier(Modifier::DIM));
+            sheets.push((menu_sheet(s, menu, main.width), true));
         }
-    } else if let Some(menu) = s.transient {
-        dim(f);
-        sheet::draw(f, t, main, menu_sheet(&s, menu, main.width));
-    } else if !s.pending.is_empty() && !s.which_key.is_empty() {
-        let lines: Vec<Line<'static>> = std::mem::take(&mut s.which_key)
-            .into_iter()
-            .map(|(k, label)| {
-                Line::from(vec![
-                    Span::styled(format!("{k:<8}"), Style::new().fg(t.key)),
-                    Span::raw(label),
-                ])
-            })
-            .collect();
-        let groups = [SheetGroup {
-            title: Line::default(),
-            lines,
-            wide: true,
-        }];
-        let mut body = layout_groups(&groups, main.width as usize);
-        body.remove(0);
-        let sheet = Sheet {
-            rule: s.pill.color,
-            title: Line::from(Span::styled(format_keys(s.pending), Style::new().fg(t.key))),
-            aside: Line::from(key_hint(t, "ESC", "cancel")),
-            body,
-            scroll: 0,
-        };
-        sheet::draw(f, t, main, sheet);
+        return (sheets, true);
     }
-    draw_help_if(f, s, area);
+    if let Some(menu) = s.transient {
+        return (vec![(menu_sheet(s, menu, main.width), false)], true);
+    }
+    if s.pending.is_empty() || s.which_key.is_empty() {
+        return (Vec::new(), false);
+    }
+    let lines: Vec<Line<'static>> = std::mem::take(&mut s.which_key)
+        .into_iter()
+        .map(|(k, label)| {
+            Line::from(vec![
+                Span::styled(format!("{k:<8}"), Style::new().fg(t.key)),
+                Span::raw(label),
+            ])
+        })
+        .collect();
+    let sheet = Sheet {
+        rule: s.pill.color,
+        title: Line::from(Span::styled(format_keys(s.pending), Style::new().fg(t.key))),
+        aside: Line::from(key_hint(t, "ESC", "cancel")),
+        body: lines,
+        scroll: 0,
+    };
+    (vec![(sheet, false)], false)
 }
 
 fn draw_help_if<V, A>(f: &mut Frame, s: Screen<V, A>, area: Rect) {
@@ -215,7 +232,7 @@ fn menu_sheet<V, A>(s: &Screen<V, A>, menu: &dyn OpenMenu<A>, width: u16) -> She
 
 /// The search mini-buffer above the bottom bar: the query, and how many
 /// lines match with which one is at point and whether case counts.
-fn draw_search_line<V, A>(f: &mut Frame, s: &mut Screen<V, A>, input: &InputState, main: Rect) {
+fn search_sheet<V, A>(s: &mut Screen<V, A>, input: &InputState) -> Sheet {
     let t = s.theme;
     let (at, total) = s
         .pane
@@ -255,14 +272,13 @@ fn draw_search_line<V, A>(f: &mut Frame, s: &mut Screen<V, A>, input: &InputStat
         Span::styled(at_cursor, Style::new().add_modifier(Modifier::REVERSED)),
         Span::raw(after),
     ]);
-    let sheet = Sheet {
+    Sheet {
         rule: t.message,
         title,
         aside: Line::from(aside),
         body: Vec::new(),
         scroll: 0,
-    };
-    sheet::draw(f, t, main, sheet);
+    }
 }
 
 /// Whether the flat line at `i` belongs to the section at point: inside
@@ -905,6 +921,209 @@ fn draw_help(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod screens {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::text::Line;
+
+        use crate::theme::Theme;
+        use crate::ui::input::{Candidate, Input, InputState};
+        use crate::ui::pane::Pane;
+        use crate::ui::render::{MenuExtras, Pill, SEARCH_PROMPT, Screen, draw};
+        use crate::ui::section::Section;
+        use crate::ui::transient::{Group, Item, MenuDef, OpenMenu, TransientState};
+
+        static BRANCH: MenuDef<(), ()> = MenuDef {
+            title: "Branch",
+            groups: &[
+                Group {
+                    title: "Checkout",
+                    items: &[
+                        Item::Action {
+                            key: "b",
+                            desc: "branch/revision",
+                            build: |_| (),
+                        },
+                        Item::Action {
+                            key: "c",
+                            desc: "new branch",
+                            build: |_| (),
+                        },
+                    ],
+                },
+                Group {
+                    title: "Create",
+                    items: &[Item::Action {
+                        key: "n",
+                        desc: "new branch",
+                        build: |_| (),
+                    }],
+                },
+            ],
+        };
+
+        /// A buffer of `n` sections, every ninth line mentioning "margin".
+        fn pane(n: usize) -> Pane<()> {
+            let mut root = Section::root();
+            for i in 0..n {
+                let text = if i % 9 == 2 {
+                    format!("line {i}: keep the margin")
+                } else {
+                    format!("line {i}")
+                };
+                root.children
+                    .push(Section::new(0, &i.to_string(), (), Line::from(text)));
+            }
+            root.compact = true;
+            Pane::new(root)
+        }
+
+        fn render(width: u16, height: u16, s: Screen<'_, (), ()>) -> TestBackend {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut s = Some(s);
+            terminal
+                .draw(|f| draw(f, f.area(), s.take().unwrap()))
+                .unwrap();
+            terminal.backend().clone()
+        }
+
+        fn screen<'a>(t: &'a Theme, pane: Option<&'a mut Pane<()>>) -> Screen<'a, (), ()> {
+            Screen {
+                theme: t,
+                scrolloff: 0,
+                pill: Pill {
+                    backend: "GIT",
+                    color: t.pill_git,
+                    buffer: "STATUS",
+                },
+                pane,
+                search: None,
+                pending: &[],
+                which_key: Vec::new(),
+                input: None,
+                transient: None,
+                behind: None,
+                gating: None,
+                extras: MenuExtras::default(),
+                hints: vec![("s".into(), "stage".into()), ("?".into(), "help".into())],
+                confirm: None,
+                busy: None,
+                message: None,
+                help: None,
+            }
+        }
+
+        #[test]
+        fn search_shows_its_line_count_and_scroll_track() {
+            let mut p = pane(60);
+            p.cursor = 11;
+            let mut input = InputState::plain(SEARCH_PROMPT);
+            input.text = "margin".into();
+            input.cursor = 6;
+            let t = Theme::default();
+            insta::assert_snapshot!(render(
+                60,
+                16,
+                Screen {
+                    search: Some("margin"),
+                    input: Some(&input),
+                    ..screen(&t, Some(&mut p))
+                }
+            ));
+        }
+
+        #[test]
+        fn a_prompt_keeps_its_menu_dimmed_above_it() {
+            let menu = TransientState::new(&BRANCH);
+            let input: Input<()> = Input::plain("Name", |_, _| ())
+                .crumbs(["Branch", "new branch", "from main", "name"])
+                .placeholder("feat/new-thing")
+                .check(|name| Some(Ok(format!("{name} is free · starts at main"))))
+                .preview(|name| Some(format!("git checkout -b {name} main")))
+                .with_text("feat/search-ui");
+            let mut p = pane(20);
+            let t = Theme::default();
+            insta::assert_snapshot!(render(
+                72,
+                20,
+                Screen {
+                    input: Some(&input.state),
+                    behind: Some(&menu as &dyn OpenMenu<()>),
+                    ..screen(&t, Some(&mut p))
+                }
+            ));
+        }
+
+        fn checkout_picker() -> Input<()> {
+            let local = |v: &str, meta: &str, date: &str| Candidate {
+                group: Some("Local".into()),
+                meta: Line::from(meta.to_string()),
+                date: date.into(),
+                preview: vec![Line::from(format!("◆ {v}")), Line::from("  feat: picker")],
+                ..Candidate::new(v)
+            };
+            Input::picker(
+                "Checkout",
+                vec![
+                    Candidate {
+                        pinned: true,
+                        meta: Line::from("detached · feat(picker): fuzzy matching"),
+                        date: "3d".into(),
+                        ..Candidate::new("4e5d6f7")
+                    },
+                    local("feat/picker", "origin/feat/picker ↑1", "3d"),
+                    local("feat/pick-ui", "no upstream", "5d"),
+                    Candidate {
+                        group: Some("Remote".into()),
+                        date: "3d".into(),
+                        ..Candidate::new("origin/feat/picker")
+                    },
+                ],
+                |_, _| (),
+            )
+            .crumbs(["Branch", "checkout"])
+            .fallback("checks out the input as a rev")
+            .preview(|_| Some("git checkout feat/picker".into()))
+        }
+
+        #[test]
+        fn a_picker_groups_its_candidates_at_80_columns() {
+            let mut input = checkout_picker();
+            for c in "fepi".chars() {
+                input.state.on_key(&crate::ui::keymap::KeyPress::new(
+                    ratatui::crossterm::event::KeyCode::Char(c),
+                    ratatui::crossterm::event::KeyModifiers::NONE,
+                ));
+            }
+            let mut p = pane(20);
+            let t = Theme::default();
+            insta::assert_snapshot!(render(
+                80,
+                24,
+                Screen {
+                    input: Some(&input.state),
+                    ..screen(&t, Some(&mut p))
+                }
+            ));
+        }
+
+        #[test]
+        fn a_picker_previews_the_selection_from_140_columns() {
+            let mut input = checkout_picker();
+            input.state.selected = 1;
+            let mut p = pane(20);
+            let t = Theme::default();
+            insta::assert_snapshot!(render(
+                150,
+                20,
+                Screen {
+                    input: Some(&input.state),
+                    ..screen(&t, Some(&mut p))
+                }
+            ));
+        }
+    }
 
     #[test]
     fn keep_tail_cuts_the_front() {

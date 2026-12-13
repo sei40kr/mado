@@ -113,6 +113,13 @@ pub struct Sheet {
     pub scroll: usize,
 }
 
+impl Sheet {
+    /// Rows it takes when nothing is cut: the rule, the title, the body.
+    pub fn height(&self) -> u16 {
+        self.body.len() as u16 + 2
+    }
+}
+
 /// Draw `sheet` at the bottom of `region`, as tall as it needs and the
 /// region allows, and return the rows it took. A body too tall for the
 /// region shows the part `scroll` reaches, over a line saying how to see
