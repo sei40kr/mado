@@ -15,7 +15,7 @@ use super::op::{
     StashWhat, SubmoduleOp, TagOp, Untracked, Variable, WorktreeOp,
 };
 use super::todo::{self, TodoAction, TodoEntry};
-use super::types::{LogEntry, RefEntry, RepoState, RevisionView, StatusSnapshot};
+use super::types::{CommitDetails, LogEntry, RefEntry, RepoState, RevisionView, StatusSnapshot};
 use super::{Git, GitError, Outcome, parse};
 
 /// The empty tree: what `diff --cached` compares against before the first
@@ -25,6 +25,8 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const LOG_FORMAT: &str = "--format=%h%x1f%D%x1f%s%x1f%an%x1f%ar%x1f%p";
 /// Ref-row fields for `for-each-ref`, parsed by `parse::parse_refs`.
 const REF_FORMAT: &str = "--format=%(refname)\x1f%(objectname:short)\x1f%(HEAD)\x1f%(upstream:short)\x1f%(upstream:track)\x1f%(contents:subject)\x1f%(creatordate:relative)";
+/// Author and date for `show --numstat`, parsed by `parse::parse_details`.
+const DETAILS_FORMAT: &str = "--format=%an <%ae>%x1f%ad";
 /// The push target of the branch at HEAD, parsed by `parse::parse_push`.
 const PUSH_FORMAT: &str = "--format=%(HEAD)\x1f%(push:short)\x1f%(push:track)";
 /// Where a prepared rebase plan waits for `GIT_SEQUENCE_EDITOR` to copy it.
@@ -333,6 +335,20 @@ impl Git for GitCli {
 
     /// `merge-tree --write-tree` merges in memory and prints the result
     /// tree, which then diffs against HEAD; nothing is committed.
+    fn commit_details(&self, rev: &Rev) -> Result<CommitDetails, GitError> {
+        let out = self.read(&[
+            "show",
+            "--no-color",
+            "--numstat",
+            "--diff-merges=first-parent",
+            DETAILS_FORMAT,
+            "--date=format:%Y-%m-%d %H:%M %z",
+            rev.as_str(),
+            "--",
+        ])?;
+        Ok(parse::parse_details(&out))
+    }
+
     fn merge_preview(&self, rev: &Rev) -> Result<RevisionView, GitError> {
         let out = self.read_any(&[
             "merge-tree",

@@ -21,7 +21,7 @@ use std::path::Path;
 
 use op::{List, LogQuery, Op, Rev, RevQuery, Variable};
 use todo::TodoEntry;
-use types::{LogEntry, RefEntry, RevisionView, StatusSnapshot};
+use types::{CommitDetails, LogEntry, RefEntry, RevisionView, StatusSnapshot};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -63,6 +63,8 @@ pub trait Git: Send + Sync {
     fn revision(&self, rev: &Rev) -> Result<RevisionView, GitError>;
     /// What merging `rev` into HEAD would change, committing nothing.
     fn merge_preview(&self, rev: &Rev) -> Result<RevisionView, GitError>;
+    /// Who wrote a commit, when, and the lines it changes in each file.
+    fn commit_details(&self, rev: &Rev) -> Result<CommitDetails, GitError>;
     /// Branches, remote-tracking branches and tags.
     fn refs(&self) -> Result<Vec<RefEntry>, GitError>;
     /// A picker's candidates; empty when git cannot list them.

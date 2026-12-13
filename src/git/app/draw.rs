@@ -249,6 +249,171 @@ mod tests {
         insta::assert_snapshot!(render_at(&mut app, 110, 34));
     }
 
+    /// The history the design canvas's log screen shows: two side branches
+    /// merged into main, one after the other.
+    fn canvas_log() -> Vec<LogEntry> {
+        let row =
+            |hash: &str, refs: &str, subject: &str, author: &str, date: &str, parents: &[&str]| {
+                LogEntry {
+                    parents: parents.iter().map(|p| p.to_string()).collect(),
+                    ..commit(hash, refs, subject, author, date)
+                }
+            };
+        let me = "sei40kr";
+        vec![
+            row(
+                "a1b2c3d",
+                "HEAD -> refs/heads/main, refs/remotes/origin/main",
+                "fix(render): keep margin column aligned",
+                me,
+                "2 hours ago",
+                &["9f8e7d6"],
+            ),
+            row(
+                "9f8e7d6",
+                "",
+                "feat(search): smart-case incremental search",
+                me,
+                "1 day ago",
+                &["8e7d6c5"],
+            ),
+            row(
+                "8e7d6c5",
+                "",
+                "docs: describe the flattening cache",
+                me,
+                "1 day ago",
+                &["77c1e20"],
+            ),
+            row(
+                "77c1e20",
+                "",
+                "Merge branch 'feat/picker'",
+                me,
+                "2 days ago",
+                &["2b3c4d5", "4e5d6f7"],
+            ),
+            row(
+                "4e5d6f7",
+                "",
+                "feat(picker): fuzzy matching via skim",
+                "ada",
+                "3 days ago",
+                &["3c4d5e6"],
+            ),
+            row(
+                "3c4d5e6",
+                "",
+                "feat(picker): strict picker for tags",
+                "ada",
+                "3 days ago",
+                &["1a2b3c4"],
+            ),
+            row(
+                "2b3c4d5",
+                "",
+                "chore: bump ratatui to 0.30",
+                me,
+                "4 days ago",
+                &["1a2b3c4"],
+            ),
+            row(
+                "1a2b3c4",
+                "tag: refs/tags/v0.1.0",
+                "release: v0.1.0",
+                me,
+                "1 week ago",
+                &["0f1e2d3"],
+            ),
+            row(
+                "0f1e2d3",
+                "",
+                "feat(transient): data-driven engine",
+                me,
+                "1 week ago",
+                &["e0d1c2b"],
+            ),
+            row(
+                "e0d1c2b",
+                "",
+                "feat(status): line-level staging",
+                me,
+                "2 weeks ago",
+                &["d9c8b7a"],
+            ),
+            row(
+                "d9c8b7a",
+                "",
+                "test: roundtrip the patch builder against git",
+                me,
+                "2 weeks ago",
+                &["c8b7a69"],
+            ),
+            row(
+                "c8b7a69",
+                "",
+                "Merge branch 'refs-buffer'",
+                me,
+                "2 weeks ago",
+                &["a695847", "b7a6958"],
+            ),
+            row(
+                "b7a6958",
+                "",
+                "feat(refs): show upstream tracking state",
+                "ada",
+                "3 weeks ago",
+                &["a695847"],
+            ),
+            row("a695847", "", "init", me, "1 month ago", &[]),
+        ]
+    }
+
+    #[test]
+    fn log_as_the_canvas_draws_it() {
+        use crate::git::types::{CommitDetails, FileStat};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut app, fake, rx) = app();
+        fake.set_snapshot(canvas_snapshot());
+        canvas_status(&mut app, &rx);
+        fake.set_log(canvas_log());
+        let stat = |path: &str, added, removed| FileStat {
+            path: path.into(),
+            added,
+            removed,
+        };
+        fake.set_details(CommitDetails {
+            author: "ada <ada@example.com>".into(),
+            date: "2026-12-11 14:02 +0900".into(),
+            files: vec![
+                stat("src/ui/input.rs", 48, 12),
+                stat("src/ui/render.rs", 9, 2),
+                stat("Cargo.toml", 1, 0),
+            ],
+        });
+        crate::git::app::tests::keys(&mut app, "ll");
+        let ev = recv(&rx);
+        app.update(ev);
+        goto(&mut app, "4e5d6f7");
+        assert!(
+            app.hints_at_point()
+                .contains(&("TAB".into(), "expand".into())),
+            "{:?}",
+            app.hints_at_point()
+        );
+
+        // The first TAB reads the details through the port, then opens.
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let ev = recv(&rx);
+        app.update(ev);
+
+        insta::assert_snapshot!(render_at(&mut app, 110, 26));
+        assert!(
+            app.hints_at_point()
+                .contains(&("TAB".into(), "collapse".into()))
+        );
+    }
+
     #[test]
     fn hints_name_what_the_keys_do_at_point() {
         let (mut app, fake, rx) = app();

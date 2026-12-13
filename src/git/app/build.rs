@@ -7,11 +7,15 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
+use super::LogState;
+use super::graph;
 use super::section::{Group, Section, SectionValue};
 use crate::git::Outcome;
 use crate::git::guard::{JjState, Level};
 use crate::git::todo::{TodoAction, TodoEntry};
-use crate::git::types::{DiffArea, FileDiff, LogEntry, RefEntry, RefKind, StatusSnapshot};
+use crate::git::types::{
+    CommitDetails, DiffArea, FileDiff, LogEntry, RefEntry, RefKind, StatusSnapshot,
+};
 use crate::theme::Theme;
 use crate::ui::diff::{self, hunk_header, hunk_lines, path_spans};
 
@@ -475,41 +479,68 @@ pub fn build_revision(t: &Theme, header: &str, files: &[FileDiff]) -> Section {
     root
 }
 
-/// Log buffer: one commit per line, each a `Commit` section so RET (visit)
-/// opens it in a revision buffer.
-pub fn build_log(t: &Theme, title: &str, entries: &[LogEntry]) -> Section {
+/// Log buffer: a header band naming what is logged and the `-n` limit, then
+/// one `Commit` section per commit (RET visits it): its graph lanes, hash,
+/// ref chips and subject, author and age in the margin. A commit whose
+/// details have been read expands (TAB) to its author, date and changed
+/// files; a merge's lanes joining run on below it, folded or not.
+pub fn build_log(t: &Theme, title: &str, log: &LogState) -> Section {
     let mut root = Section::root();
     // Commits are top-level sections; render them as one tight list rather
     // than blank-line-separated like status groups.
     root.compact = true;
-    // Header naming what is being logged. Mirrors magit's log header-line
-    // ("Commits in HEAD"); the caller supplies the whole phrase as the title.
     // Rendered as a full-width bar (see `body_fill`) in the header colors.
     root.body_fill = Some(t.header_bg);
-    root.push_body(Line::from(Span::styled(
-        title.to_string(),
-        heading_style().fg(t.header_fg).bg(t.header_bg),
-    )));
-    if entries.is_empty() {
+    root.push_body(Line::from(vec![
+        Span::styled(
+            title.to_string(),
+            heading_style().fg(t.header_fg).bg(t.header_bg),
+        ),
+        Span::styled(
+            format!("  -n {}", log.query.options.limit()),
+            Style::new().dim().bg(t.header_bg),
+        ),
+    ]));
+    if log.entries.is_empty() {
         root.push_body(Line::from(Span::styled(
             "No commits.".to_string(),
             Style::new().dim(),
         )));
         return root;
     }
-    // The margin is a fixed two-column block (author left-aligned, date
-    // right-aligned) sized to the widest of each across the whole buffer, so
-    // every row's columns line up. Widths are in display columns, so CJK /
-    // full-width names don't skew the alignment.
-    let author_col = entries.iter().map(|e| e.author.width()).max().unwrap_or(0);
-    let date_col = entries.iter().map(|e| e.date.width()).max().unwrap_or(0);
-    for e in entries {
-        let mut spans = vec![
-            Span::styled(e.hash.clone(), Style::new().fg(t.hash)),
-            Span::raw(" "),
-        ];
+    let rows = graph::layout(
+        log.entries
+            .iter()
+            .map(|e| (e.hash.as_str(), e.parents.as_slice())),
+    );
+    let width = rows
+        .iter()
+        .flat_map(|r| {
+            [
+                r.node.len(),
+                r.below.len(),
+                r.join.as_ref().map_or(0, Vec::len),
+            ]
+        })
+        .max()
+        .unwrap_or(0);
+    let ages: Vec<String> = log.entries.iter().map(|e| short_age(&e.date)).collect();
+    // The margin is a fixed two-column block (author left-aligned, age
+    // right-aligned) sized to the widest of each, so every row's columns
+    // line up.
+    let author_col = log.entries.iter().map(|e| e.author.width()).max();
+    let date_col = ages.iter().map(|a| a.width()).max();
+    for (i, (e, row)) in log.entries.iter().zip(&rows).enumerate() {
+        let mut spans = lanes(t, &row.node, width);
+        spans.push(Span::styled(e.hash.clone(), Style::new().fg(t.hash)));
+        spans.push(Span::raw(" "));
         spans.extend(ref_chips(t, &e.refs));
-        spans.push(Span::raw(e.subject.clone()));
+        let subject = if e.parents.len() > 1 {
+            Style::new().dim()
+        } else {
+            Style::new()
+        };
+        spans.push(Span::styled(e.subject.clone(), subject));
         let mut sec = Section::new(
             0,
             &format!("commit:{}", e.hash),
@@ -518,12 +549,90 @@ pub fn build_log(t: &Theme, title: &str, entries: &[LogEntry]) -> Section {
             },
             Line::from(spans),
         );
-        sec.margin = log_margin(t, &e.author, author_col, &e.date, date_col);
+        sec.margin = log_margin(
+            t,
+            &e.author,
+            author_col.unwrap_or(0),
+            &ages[i],
+            date_col.unwrap_or(0),
+        );
+        sec.collapsed = true;
+        sec.crumb = Some(e.hash.clone());
+        if let Some(d) = log.details.get(&e.hash) {
+            sec.crumb = Some(details_crumb(&e.hash, d));
+            for line in details_lines(t, d) {
+                let mut spans = lanes(t, &row.below, width);
+                spans.extend(line.spans);
+                sec.push_body(Line::from(spans));
+            }
+        }
+        if let Some(join) = rows.get(i + 1).and_then(|r| r.join.as_ref()) {
+            let line = Line::from(lanes(t, join, width));
+            sec.folded_body.push(Rc::new(line.clone()));
+            sec.push_body(line);
+        }
         root.children.push(sec);
     }
     root
 }
 
+/// Graph cells as spans, padded to `width` cells so the hashes line up.
+fn lanes(t: &Theme, cells: &[graph::Cell], width: usize) -> Vec<Span<'static>> {
+    let colors = [
+        t.graph_lane_1,
+        t.graph_lane_2,
+        t.graph_lane_3,
+        t.graph_lane_4,
+        t.graph_lane_5,
+        t.graph_lane_6,
+    ];
+    let lane = |i: usize| Style::new().fg(colors[i % colors.len()]);
+    let mut spans: Vec<Span<'static>> = cells
+        .iter()
+        .flat_map(|c| {
+            [
+                Span::styled(c.glyph.to_string(), lane(c.glyph_lane)),
+                Span::styled(c.fill.to_string(), lane(c.fill_lane)),
+            ]
+        })
+        .collect();
+    spans.push(Span::raw("  ".repeat(width.saturating_sub(cells.len()))));
+    spans
+}
+
+/// "4e5d6f7 · 3 files · +58 −14", for the bottom bar.
+fn details_crumb(hash: &str, d: &CommitDetails) -> String {
+    let added: usize = d.files.iter().map(|f| f.added).sum();
+    let removed: usize = d.files.iter().map(|f| f.removed).sum();
+    let files = match d.files.len() {
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    };
+    format!("{hash} · {files} · +{added} −{removed}")
+}
+
+/// What an expanded log row shows: author, date, and each file with its
+/// diffstat, the bars scaled to the largest change in the commit.
+fn details_lines(t: &Theme, d: &CommitDetails) -> Vec<Line<'static>> {
+    let label = |s: &str| Span::styled(format!("  {s:<8}"), Style::new().dim());
+    let mut lines = vec![
+        Line::from(vec![label("Author"), Span::raw(d.author.clone())]),
+        Line::from(vec![label("Date"), Span::raw(d.date.clone())]),
+        Line::default(),
+    ];
+    let counts = d.files.iter().map(|f| (f.added, f.removed));
+    let most = counts.clone().map(|(a, r)| a + r).max().unwrap_or(0);
+    let num_width = diff::stat_width(counts);
+    let path_col = d.files.iter().map(|f| f.path.width()).max().unwrap_or(0);
+    for f in &d.files {
+        let mut spans = vec![Span::raw("  ")];
+        spans.extend(path_spans(&f.path));
+        spans.push(Span::raw(" ".repeat(path_col - f.path.width() + 2)));
+        spans.extend(diff::stat(t, f.added, f.removed, most, num_width).spans);
+        lines.push(Line::from(spans));
+    }
+    lines
+}
 /// The log's right-margin block: `author` (left-aligned in `author_col`, in the
 /// `log_author` role), two spaces, then `date` (right-aligned in `date_col`, in
 /// the `log_date` role). `None` when both are empty. Padding is by display
@@ -780,6 +889,17 @@ mod tests {
         }
     }
 
+    fn log_of(entries: Vec<LogEntry>) -> LogState {
+        LogState {
+            query: crate::git::op::LogQuery {
+                revs: crate::git::op::LogRevs::Revs(Vec::new()),
+                options: Default::default(),
+            },
+            entries,
+            details: Default::default(),
+        }
+    }
+
     #[test]
     fn ref_chips_drop_head_pointers_and_other_refs() {
         let t = Theme::default();
@@ -821,12 +941,12 @@ mod tests {
     #[test]
     fn log_author_and_date_are_colored_columns_in_the_margin() {
         let t = Theme::default();
-        let root = build_log(&t, "Log HEAD", &[entry("abc", "", "subject")]);
+        let root = build_log(&t, "Log HEAD", &log_of(vec![entry("abc", "", "subject")]));
         let sec = &root.children[0];
         // Author/date are not in the heading — they live in the right margin.
-        assert_eq!(sec.heading.to_string(), "abc subject");
+        assert_eq!(sec.heading.to_string(), "● abc subject");
         let margin = sec.margin.as_ref().unwrap();
-        assert_eq!(margin.to_string(), "Ada  2 days ago");
+        assert_eq!(margin.to_string(), "Ada  2d");
         let fgs: Vec<_> = margin.spans.iter().map(|s| s.style.fg).collect();
         assert!(fgs.contains(&Some(t.log_author)));
         assert!(fgs.contains(&Some(t.log_date)));
@@ -838,17 +958,17 @@ mod tests {
         let root = build_log(
             &t,
             "Commits in HEAD",
-            &[entry("a", "", "s1"), entry("b", "", "s2")],
+            &log_of(vec![entry("a", "", "s1"), entry("b", "", "s2")]),
         );
-        // First body line is the header verbatim; commits are children.
-        assert_eq!(root.body[0].to_string(), "Commits in HEAD");
+        // First body line is the header and the limit; commits are children.
+        assert_eq!(root.body[0].to_string(), "Commits in HEAD  -n 256");
         assert_eq!(root.children.len(), 2);
     }
 
     #[test]
     fn log_header_is_a_colored_full_width_bar() {
         let t = Theme::default();
-        let root = build_log(&t, "Commits in HEAD", &[entry("a", "", "s")]);
+        let root = build_log(&t, "Commits in HEAD", &log_of(vec![entry("a", "", "s")]));
         // The header carries the header colors, and the root requests a
         // full-width fill in the header background so it renders as a bar.
         let style = root.body[0].spans[0].style;
@@ -861,10 +981,10 @@ mod tests {
     fn log_has_no_blank_line_under_the_header() {
         use crate::ui::section::flatten;
         let t = Theme::default();
-        let root = build_log(&t, "Commits in HEAD", &[entry("a", "", "s1")]);
+        let root = build_log(&t, "Commits in HEAD", &log_of(vec![entry("a", "", "s1")]));
         let texts: Vec<String> = flatten(&root).iter().map(|f| f.line.to_string()).collect();
         // Header immediately followed by the first commit — no spacer.
-        assert_eq!(texts, vec!["Commits in HEAD", "a s1"]);
+        assert_eq!(texts, vec!["Commits in HEAD  -n 256", "● a s1"]);
     }
 
     #[test]
@@ -948,9 +1068,46 @@ mod tests {
     }
 
     #[test]
+    fn log_lanes_take_the_theme_lane_colours_in_turn() {
+        let t = Theme::default();
+        let row = |hash: &str, parents: &[&str]| LogEntry {
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            ..entry(hash, "", hash)
+        };
+        let root = build_log(
+            &t,
+            "Log HEAD",
+            &log_of(vec![
+                row("m2", &["c", "s2"]),
+                row("s2", &["c"]),
+                row("c", &["m1"]),
+                row("m1", &["a", "s1"]),
+                row("s1", &["a"]),
+                row("a", &[]),
+            ]),
+        );
+        let fg = |i: usize, glyph: &str| {
+            root.children[i]
+                .heading
+                .spans
+                .iter()
+                .find(|s| s.content == glyph)
+                .and_then(|s| s.style.fg)
+        };
+        assert_eq!(fg(0, "●"), Some(t.graph_lane_1));
+        assert_eq!(fg(0, "╮"), Some(t.graph_lane_2));
+        assert_eq!(fg(1, "●"), Some(t.graph_lane_2));
+        // The second side branch reuses the column with the next colour.
+        assert_eq!(fg(3, "╮"), Some(t.graph_lane_3));
+        // The join after s2 runs on under it, folded or not.
+        let join = root.children[1].folded_body[0].to_string();
+        assert_eq!(join.trim_end(), "├─╯");
+    }
+
+    #[test]
     fn log_root_is_compact() {
         let t = Theme::default();
-        let root = build_log(&t, "Log HEAD", &[entry("abc", "", "subject")]);
+        let root = build_log(&t, "Log HEAD", &log_of(vec![entry("abc", "", "subject")]));
         assert!(root.compact);
     }
 }

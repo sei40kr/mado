@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use super::op::{List, LogQuery, Op, Rev, RevQuery, Variable};
 use super::todo::TodoEntry;
-use super::types::{LogEntry, RefEntry, RevisionView, StatusSnapshot};
+use super::types::{CommitDetails, LogEntry, RefEntry, RevisionView, StatusSnapshot};
 use super::{Git, GitError, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub struct FakeGit {
     plan: Mutex<Vec<TodoEntry>>,
     merge_base: Mutex<Option<String>>,
     unmerged: Mutex<bool>,
+    log: Mutex<Vec<LogEntry>>,
+    details: Mutex<CommitDetails>,
 }
 
 impl FakeGit {
@@ -85,6 +87,16 @@ impl FakeGit {
         *self.merge_base.lock().unwrap() = Some(base.into());
     }
 
+    /// Answer every log query with `entries`.
+    pub fn set_log(&self, entries: Vec<LogEntry>) {
+        *self.log.lock().unwrap() = entries;
+    }
+
+    /// Answer `commit_details` with `details`, whatever the commit.
+    pub fn set_details(&self, details: CommitDetails) {
+        *self.details.lock().unwrap() = details;
+    }
+
     /// Answer `is_ancestor` with false.
     pub fn set_unmerged(&self) {
         *self.unmerged.lock().unwrap() = true;
@@ -109,7 +121,10 @@ impl Git for FakeGit {
     }
     fn log(&self, query: &LogQuery) -> Result<Vec<LogEntry>, GitError> {
         self.calls.lock().unwrap().push(Call::Log(query.clone()));
-        Ok(Vec::new())
+        Ok(self.log.lock().unwrap().clone())
+    }
+    fn commit_details(&self, _: &Rev) -> Result<CommitDetails, GitError> {
+        Ok(self.details.lock().unwrap().clone())
     }
     fn revision(&self, _: &Rev) -> Result<RevisionView, GitError> {
         Ok(RevisionView::default())

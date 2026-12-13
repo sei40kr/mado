@@ -64,6 +64,26 @@ pub struct LogEntry {
     pub parents: Vec<String>,
 }
 
+/// What a log row shows when TAB expands it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitDetails {
+    /// "Name <email>".
+    pub author: String,
+    /// The author date, e.g. "2026-12-11 14:02 +0900".
+    pub date: String,
+    /// The files it changes against its first parent.
+    pub files: Vec<FileStat>,
+}
+
+/// Lines a commit adds to and removes from one file; both 0 for a binary
+/// file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileStat {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+}
+
 /// What kind of ref a `RefEntry` names, deciding its group and color in the
 /// references buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -241,3 +241,41 @@ fn reflog_walks_where_the_ref_has_been() {
 
     assert_eq!(subjects(&entries), ["add a", "add b", "add a", "base"]);
 }
+
+#[test]
+fn details_name_the_author_and_count_each_file() {
+    let repo = edits()
+        .file("a.txt", "y\nfoo\nbar\nbaz\n")
+        .file("c.txt", "c\n")
+        .git(&["add", "a.txt", "c.txt"])
+        .git(&["commit", "-q", "-m", "two files"]);
+
+    let details = repo.cli().commit_details(&rev("HEAD")).unwrap();
+
+    assert_eq!(details.author, "Test User <test@example.com>");
+    let date = repo.out(&[
+        "log",
+        "-1",
+        "--format=%ad",
+        "--date=format:%Y-%m-%d %H:%M %z",
+    ]);
+    assert_eq!(details.date, date);
+    let files: Vec<_> = details
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.added, f.removed))
+        .collect();
+    assert_eq!(files, [("a.txt", 2, 1), ("c.txt", 1, 0)]);
+}
+
+#[test]
+fn details_of_a_merge_count_against_its_first_parent() {
+    let repo = forked().git(&["merge", "-q", "--no-ff", "-m", "merge topic", "topic"]);
+
+    let details = repo.cli().commit_details(&rev("HEAD")).unwrap();
+
+    let merged = repo.lines(&["diff", "--name-only", "HEAD^1", "HEAD"]);
+    let paths: Vec<_> = details.files.iter().map(|f| f.path.clone()).collect();
+    assert!(!paths.is_empty());
+    assert_eq!(paths, merged);
+}

@@ -5,7 +5,7 @@
 use crate::git::op::{ApplyTo, Op, Pathspec, Rev};
 use crate::git::patch::{self, LineOp};
 use crate::git::types::DiffArea;
-use crate::ui::command::Shared;
+use crate::ui::command::{FoldCmd, Shared};
 
 use super::command::{Command, Menu};
 use super::section::{Group, SectionValue};
@@ -298,11 +298,19 @@ impl App {
                     _ => vec![],
                 }
             }
-            SectionValue::Commit { .. } => vec![
-                (shared(Shared::Visit), "show"),
-                (Command::Transient(Menu::CherryPick), "cherry-pick"),
-                (shared(Shared::Copy), "copy"),
-            ],
+            SectionValue::Commit { .. } => {
+                let mut hints = vec![(shared(Shared::Visit), "show")];
+                if self.buffer_kind() == BufferKind::Log {
+                    let open = (self.buffers.last())
+                        .and_then(|b| b.pane.section_at_cursor())
+                        .is_some_and(|s| !s.collapsed);
+                    let what = if open { "collapse" } else { "expand" };
+                    hints.push((shared(Shared::Fold(FoldCmd::Toggle)), what));
+                }
+                hints.push((Command::Transient(Menu::CherryPick), "cherry-pick"));
+                hints.push((shared(Shared::Copy), "copy"));
+                hints
+            }
             SectionValue::Stash { .. } => {
                 vec![
                     (shared(Shared::Visit), "show"),

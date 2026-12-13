@@ -2,7 +2,8 @@
 //! unit-testable against fixture strings.
 
 use super::types::{
-    BranchInfo, FileDiff, Hunk, LogEntry, RefDistance, RefEntry, RefKind, StashInfo,
+    BranchInfo, CommitDetails, FileDiff, FileStat, Hunk, LogEntry, RefDistance, RefEntry, RefKind,
+    StashInfo,
 };
 
 /// Result of parsing `git status --porcelain=v2 --branch -z`.
@@ -209,6 +210,33 @@ pub fn parse_log_entries(text: &str) -> Vec<LogEntry> {
         .collect()
 }
 
+/// Parse `git show --numstat` with the format `%an <%ae>` US `%ad`: the
+/// author line, then one `added<TAB>removed<TAB>path` line per file (`-`
+/// for a binary file's counts).
+pub fn parse_details(text: &str) -> CommitDetails {
+    let mut lines = text.lines();
+    let (author, date) = lines
+        .next()
+        .and_then(|l| l.split_once('\x1f'))
+        .unwrap_or_default();
+    let files = lines
+        .filter_map(|l| {
+            let mut f = l.splitn(3, '\t');
+            let (added, removed, path) = (f.next()?, f.next()?, f.next()?);
+            Some(FileStat {
+                path: path.to_string(),
+                added: added.parse().unwrap_or(0),
+                removed: removed.parse().unwrap_or(0),
+            })
+        })
+        .collect();
+    CommitDetails {
+        author: author.to_string(),
+        date: date.to_string(),
+        files,
+    }
+}
+
 /// Parse `git for-each-ref` with fields (US, 0x1f separated):
 /// `%(refname)`, `%(objectname:short)`, `%(HEAD)`, `%(upstream:short)`,
 /// `%(upstream:track)`, `%(contents:subject)`, `%(creatordate:relative)`.
@@ -412,6 +440,27 @@ Binary files a/img.png and b/img.png differ
         assert_eq!(entries[1].refs, "");
         assert_eq!(entries[1].subject, "plain commit");
         assert!(entries[0].parents.is_empty(), "no %p field, no parents");
+    }
+
+    #[test]
+    fn details_read_the_author_and_each_file() {
+        let text = "ada <ada@example.com>\x1f2026-12-11 14:02 +0900\n\n48\t12\tsrc/ui/input.rs\n-\t-\tlogo.png\n1\t0\tdocs/{a => b}.md\n";
+        let d = parse_details(text);
+        assert_eq!(d.author, "ada <ada@example.com>");
+        assert_eq!(d.date, "2026-12-11 14:02 +0900");
+        let stat = |path: &str, added, removed| FileStat {
+            path: path.into(),
+            added,
+            removed,
+        };
+        assert_eq!(
+            d.files,
+            [
+                stat("src/ui/input.rs", 48, 12),
+                stat("logo.png", 0, 0),
+                stat("docs/{a => b}.md", 1, 0),
+            ]
+        );
     }
 
     #[test]

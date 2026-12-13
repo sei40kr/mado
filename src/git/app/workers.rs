@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 use crate::git::app::BufferKind;
 use crate::git::app::build;
 use crate::git::op::{LogQuery, Rev};
-use crate::git::types::{LogEntry, RefEntry, RevisionView, StatusSnapshot};
+use crate::git::types::{CommitDetails, LogEntry, RefEntry, RevisionView, StatusSnapshot};
 use crate::git::{Git, GitError, Outcome};
+use crate::ui::command::FoldCmd;
 
-use super::{App, Buffer, Event};
+use super::section::SectionValue;
+use super::{App, Buffer, Event, LogState};
 use crate::ui::toast::Toast;
 
 /// Entries kept in the process log. Each keeps its command's full output,
@@ -57,7 +59,7 @@ impl App {
         if let Some(buf) = self.buffers.last() {
             match buf.kind {
                 BufferKind::Log => {
-                    if let Some(query) = buf.log_query.clone() {
+                    if let Some(query) = buf.log.as_ref().map(|l| l.query.clone()) {
                         let title = buf.title.clone();
                         self.load_log(title, query, true);
                         return;
@@ -214,19 +216,74 @@ impl App {
     ) {
         self.busy = None;
         self.clear_refreshing();
-        let root = build::build_log(&self.theme, &title, &entries);
-        if replace && self.buffer_kind() == BufferKind::Log {
-            if let Some(buf) = self.buffers.last_mut() {
+        let current = (self.buffers.last_mut()).filter(|b| replace && b.kind == BufferKind::Log);
+        // A hash names the same commit after a refresh, so its details hold.
+        let details = match &current {
+            Some(buf) => buf.log.as_ref().map(|l| l.details.clone()),
+            None => None,
+        };
+        let log = LogState {
+            query,
+            entries,
+            details: details.unwrap_or_default(),
+        };
+        let root = build::build_log(&self.theme, &title, &log);
+        match current {
+            Some(buf) => {
                 buf.title = title;
-                buf.log_query = Some(query);
+                buf.log = Some(log);
                 buf.pane.replace_tree(root);
             }
-        } else {
-            let mut buf = Buffer::new(BufferKind::Log, title, root);
-            buf.log_query = Some(query);
-            self.buffers.push(buf);
+            None => {
+                let mut buf = Buffer::new(BufferKind::Log, title, root);
+                buf.log = Some(log);
+                self.buffers.push(buf);
+            }
         }
         self.try_land(BufferKind::Log);
+    }
+
+    /// Fold at point. TAB on a log row whose details are not read yet reads
+    /// them, and the row opens when they arrive.
+    pub(super) fn fold(&mut self, fold: FoldCmd) {
+        self.pane_mut(|p| p.fold(fold));
+        if !matches!(fold, FoldCmd::Toggle | FoldCmd::Open) {
+            return;
+        }
+        let Some(log) = self.buffers.last().and_then(|b| b.log.as_ref()) else {
+            return;
+        };
+        let SectionValue::Commit { hash } = self.value_at_point() else {
+            return;
+        };
+        let Ok(rev) = Rev::parse(&hash) else { return };
+        if log.details.contains_key(&hash) {
+            return;
+        }
+        let git = self.git.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = git.commit_details(&rev).map_err(|e| e.to_string());
+            let _ = tx.send(Event::DetailsReady { hash, result }.into());
+        });
+    }
+
+    pub(super) fn on_details_ready(&mut self, hash: String, result: Result<CommitDetails, String>) {
+        let details = match result {
+            Ok(details) => details,
+            Err(e) => return self.message = Some(e),
+        };
+        let theme = &self.theme;
+        let Some(buf) = self.buffers.iter_mut().rev().find(|b| b.log.is_some()) else {
+            return;
+        };
+        let Some(log) = buf.log.as_mut() else { return };
+        log.details.insert(hash.clone(), details);
+        let root = build::build_log(theme, &buf.title, log);
+        buf.pane.replace_tree(root);
+        if self.value_at_point() == (SectionValue::Commit { hash }) {
+            self.pane_mut(|p| p.fold(FoldCmd::Open));
+        }
     }
 
     pub(super) fn on_revision_ready(

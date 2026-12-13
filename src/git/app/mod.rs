@@ -16,6 +16,7 @@ pub mod build;
 pub mod command;
 mod draw;
 mod dwim;
+mod graph;
 pub mod guard;
 mod keys;
 pub mod menu;
@@ -28,6 +29,7 @@ mod workers;
 
 pub use search::SearchState;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,7 +41,9 @@ use crate::git::app::menu::TransientAction;
 use crate::git::app::section::{Section, SectionValue};
 use crate::git::op::{Invalid, LogQuery, Rev};
 use crate::git::todo::TodoEntry;
-use crate::git::types::{DiffArea, FileDiff, LogEntry, RefEntry, RevisionView, StatusSnapshot};
+use crate::git::types::{
+    CommitDetails, DiffArea, FileDiff, LogEntry, RefEntry, RevisionView, StatusSnapshot,
+};
 use crate::git::{Git, GitError, Outcome};
 use crate::theme::Theme;
 use crate::ui::command::Shared;
@@ -63,6 +67,16 @@ pub enum BufferKind {
     RebaseTodo,
 }
 
+/// What a `Log` buffer lists and how it was read.
+#[derive(Debug, Clone)]
+pub struct LogState {
+    /// The query that produced it, so `g r` re-runs it.
+    pub query: LogQuery,
+    pub entries: Vec<LogEntry>,
+    /// What TAB has expanded, by hash: read once, kept across refreshes.
+    pub details: HashMap<String, CommitDetails>,
+}
+
 /// One buffer: the kernel's pane plus what it shows and how it reloads.
 #[derive(Debug, Clone)]
 pub struct Buffer {
@@ -75,8 +89,8 @@ pub struct Buffer {
     pub unstaged: Arc<Vec<FileDiff>>,
     pub staged: Arc<Vec<FileDiff>>,
     pub committed: Vec<FileDiff>,
-    /// For a `Log` buffer: the query that produced it, so `g r` re-runs it.
-    pub log_query: Option<LogQuery>,
+    /// For a `Log` buffer: what it lists.
+    pub log: Option<LogState>,
     /// For a `Revision` buffer: the revision it shows.
     pub rev: Option<Rev>,
     /// For a `RebaseTodo` buffer: the plan being edited.
@@ -92,7 +106,7 @@ impl Buffer {
             unstaged: Arc::default(),
             staged: Arc::default(),
             committed: Vec::new(),
-            log_query: None,
+            log: None,
             rev: None,
             todo: None,
         }
@@ -157,6 +171,11 @@ pub enum Event {
     RefsReady {
         entries: Vec<RefEntry>,
         replace: bool,
+    },
+    /// What a log row expands to arrived.
+    DetailsReady {
+        hash: String,
+        result: Result<CommitDetails, String>,
     },
 }
 
@@ -360,6 +379,7 @@ impl App {
                 replace,
             } => self.on_revision_ready(title, rev, view, replace),
             Event::RefsReady { entries, replace } => self.on_refs_ready(entries, replace),
+            Event::DetailsReady { hash, result } => self.on_details_ready(hash, result),
         }
     }
 
@@ -393,7 +413,7 @@ impl App {
             Shared::Quit => self.quit_or_pop(),
             Shared::Refresh => self.refresh_current(),
             Shared::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
-            Shared::Fold(fold) => self.pane_mut(|p| p.fold(fold)),
+            Shared::Fold(fold) => self.fold(fold),
             Shared::Visit => self.visit_at_point(),
             Shared::Search => self.start_search(),
             Shared::Help => self.open_help(),
