@@ -39,6 +39,7 @@ use crate::git::todo::TodoEntry;
 use crate::git::types::{DiffArea, FileDiff, LogEntry, RefEntry, RevisionView, StatusSnapshot};
 use crate::git::{Git, GitError, Outcome};
 use crate::theme::Theme;
+use crate::ui::command::Shared;
 use crate::ui::keymap::{KeyPress, Keymaps};
 use crate::ui::pane::Pane;
 use crate::ui::transient::OpenMenu;
@@ -205,6 +206,8 @@ pub struct App {
     pub snapshot: Option<StatusSnapshot>,
     pub search: SearchState,
     pub should_quit: bool,
+    /// `g t` asked the session to switch backends.
+    pub switch_requested: bool,
     editor_request: Option<EditorRequest>,
     /// Text to place on the system clipboard. The main loop owns the
     /// terminal, so it performs the copy after `update`.
@@ -253,6 +256,7 @@ impl App {
             snapshot: None,
             search: SearchState::default(),
             should_quit: false,
+            switch_requested: false,
             editor_request: None,
             clipboard_request: None,
             refresh_gen: 0,
@@ -332,28 +336,36 @@ impl App {
     /// Pure router, like `update`: an arm that grows a body gets extracted
     /// into a submodule method.
     fn dispatch(&mut self, cmd: Command) {
-        let height = 40; // page motions use a nominal height; follow() clamps
         match cmd {
-            Command::Quit => self.quit_or_pop(),
-            Command::Refresh => self.refresh_current(),
-            Command::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
-            Command::Fold(fold) => self.pane_mut(|p| p.fold(fold)),
+            Command::Shared(cmd) => self.shared(cmd),
             Command::Stage => self.stage_at_point(),
             Command::Unstage => self.unstage_at_point(),
             Command::StageAll => self.stage_all(),
             Command::UnstageAll => self.unstage_all(),
             Command::Discard => self.discard_at_point(),
-            Command::Visit => self.visit_at_point(),
-            Command::Search => self.start_search(),
             Command::SearchNext => self.search_move(1),
             Command::SearchPrev => self.search_move(-1),
             Command::Transient(menu) => self.open_transient(menu),
             Command::Todo(cmd) => self.todo_command(cmd),
-            Command::Help => self.open_help(),
-            Command::ProcessLog => self.open_process_log(),
             Command::ShowRefs => self.show_refs(false),
-            Command::Copy => self.copy_at_point(),
-            Command::CopyRevision => self.copy_buffer_revision(),
+        }
+    }
+
+    /// The commands every backend has; a router like `dispatch`.
+    fn shared(&mut self, cmd: Shared) {
+        let height = 40; // page motions use a nominal height; follow() clamps
+        match cmd {
+            Shared::Quit => self.quit_or_pop(),
+            Shared::Refresh => self.refresh_current(),
+            Shared::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
+            Shared::Fold(fold) => self.pane_mut(|p| p.fold(fold)),
+            Shared::Visit => self.visit_at_point(),
+            Shared::Search => self.start_search(),
+            Shared::Help => self.open_help(),
+            Shared::ProcessLog => self.open_process_log(),
+            Shared::Copy => self.copy_at_point(),
+            Shared::CopyRevision => self.copy_buffer_revision(),
+            Shared::SwitchBackend => self.switch_requested = true,
         }
     }
 

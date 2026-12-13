@@ -224,7 +224,7 @@ impl<C: Command> Keymap<C> {
             .iter()
             .map(|(k, e)| {
                 let label = match e {
-                    Entry::Command(c) => c.info().name.to_string(),
+                    Entry::Command(c) => c.name().to_string(),
                     Entry::Prefix(_) => "+prefix".to_string(),
                 };
                 (format_key(k), label)
@@ -295,17 +295,31 @@ impl<K: Eq + Hash, C: Command> Keymaps<K, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::command::{CommandInfo, ci};
+    use crate::ui::command::{CommandInfo, Shared, ci};
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Cmd {
-        Refresh,
+        Shared(Shared),
         Push,
     }
 
+    const REFRESH: Cmd = Cmd::Shared(Shared::Refresh);
+
+    impl From<Shared> for Cmd {
+        fn from(cmd: Shared) -> Self {
+            Cmd::Shared(cmd)
+        }
+    }
+
     impl Command for Cmd {
-        const ALL: &'static [CommandInfo<Self>] =
-            &[ci(Cmd::Refresh, "refresh", ""), ci(Cmd::Push, "push", "")];
+        const OWN: &'static [CommandInfo<Self>] = &[ci(Cmd::Push, "push", "")];
+
+        fn shared(self) -> Option<Shared> {
+            match self {
+                Cmd::Shared(cmd) => Some(cmd),
+                Cmd::Push => None,
+            }
+        }
     }
 
     #[test]
@@ -320,7 +334,7 @@ mod tests {
     fn sequence_lookup() {
         let mut km = Keymap::default();
         km.bind("P p", Cmd::Push);
-        km.bind("g", Cmd::Refresh);
+        km.bind("g", REFRESH);
         let p = parse_keys("P").unwrap();
         assert_eq!(km.lookup(&p), Lookup::Pending);
         let pp = parse_keys("P p").unwrap();
@@ -336,7 +350,7 @@ mod tests {
     #[test]
     fn rebinding_a_prefix_replaces_it() {
         let mut km = Keymap::default();
-        km.bind("P", Cmd::Refresh);
+        km.bind("P", REFRESH);
         km.bind("P p", Cmd::Push);
         assert_eq!(
             km.lookup(&parse_keys("P p").unwrap()),
@@ -349,13 +363,13 @@ mod tests {
         let mut global = Keymap::default();
         global.bind("r", Cmd::Push);
         let mut local = Keymap::default();
-        local.bind("r", Cmd::Refresh);
+        local.bind("r", REFRESH);
         let kms = Keymaps {
             global,
             local: HashMap::from([(1, local)]),
         };
         let r = parse_keys("r").unwrap();
-        assert_eq!(kms.lookup(1, &r), Lookup::Command(Cmd::Refresh));
+        assert_eq!(kms.lookup(1, &r), Lookup::Command(REFRESH));
         assert_eq!(kms.lookup(2, &r), Lookup::Command(Cmd::Push));
     }
 

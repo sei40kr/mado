@@ -117,3 +117,51 @@ impl Session {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::ui::command::{Command as _, Shared};
+    use crate::ui::keymap::{Lookup, parse_keys};
+    use crate::{git, jj};
+
+    /// The keys mado adds (`g t`, `$`) and the shared ones mean the same
+    /// in both backends, and a shared name resolves in both.
+    #[test]
+    fn shared_commands_bind_alike_in_both_backends() {
+        let git = git::app::command::default_keymaps();
+        let jj = jj::app::command::default_keymaps();
+        for (spec, cmd) in [
+            ("g t", Shared::SwitchBackend),
+            ("$", Shared::ProcessLog),
+            ("q", Shared::Quit),
+            ("?", Shared::Help),
+            ("/", Shared::Search),
+            ("g r", Shared::Refresh),
+            ("y s", Shared::Copy),
+        ] {
+            let seq = parse_keys(spec).unwrap();
+            assert_eq!(
+                git.lookup(git::app::BufferKind::Status, &seq),
+                Lookup::Command(git::app::command::Command::Shared(cmd)),
+                "git {spec}"
+            );
+            assert_eq!(
+                jj.lookup(jj::app::BufferKind::Status, &seq),
+                Lookup::Command(jj::app::command::Command::Shared(cmd)),
+                "jj {spec}"
+            );
+        }
+        assert_eq!(
+            git::app::command::Command::by_name("switch-backend"),
+            Some(git::app::command::Command::Shared(Shared::SwitchBackend))
+        );
+        assert_eq!(
+            jj::app::command::Command::by_name("process-log"),
+            Some(jj::app::command::Command::Shared(Shared::ProcessLog))
+        );
+        assert_eq!(
+            git.lookup(git::app::BufferKind::Status, &parse_keys("`").unwrap()),
+            Lookup::Unbound
+        );
+    }
+}

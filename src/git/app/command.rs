@@ -5,36 +5,26 @@
 use std::collections::HashMap;
 
 use crate::git::app::BufferKind;
-use crate::ui::command::{CommandInfo, FoldCmd, NavCmd, ci};
+use crate::ui::command::{CommandInfo, FoldCmd, NavCmd, Shared, ci};
 use crate::ui::keymap::{Keymap, Keymaps};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Command {
-    Quit,
-    Refresh,
-    Nav(NavCmd),
-    Fold(FoldCmd),
+    /// The commands every backend has.
+    Shared(Shared),
     Stage,
     Unstage,
     StageAll,
     UnstageAll,
     Discard,
-    Visit,
-    Search,
     /// Jump to the next/previous match of the active search.
     SearchNext,
     SearchPrev,
     Transient(Menu),
     /// Rebase-todo editing (only bound in the rebase-todo buffer).
     Todo(TodoCmd),
-    Help,
-    ProcessLog,
     /// Open the references buffer (branches, remotes, tags).
     ShowRefs,
-    /// Copy the value at point (commit/ref/file/stash) to the clipboard.
-    Copy,
-    /// Copy the revision the current buffer is about to the clipboard.
-    CopyRevision,
 }
 
 /// Rebase-todo buffer commands. Grouped like `NavCmd` so `dispatch`
@@ -77,109 +67,6 @@ pub enum Menu {
 }
 
 pub const COMMANDS: &[CommandInfo<Command>] = &[
-    ci(Command::Quit, "quit", "Close current buffer (quit if last)"),
-    ci(Command::Refresh, "refresh", "Refresh the current buffer"),
-    ci(
-        Command::Nav(NavCmd::MoveDown),
-        "move-down",
-        "Move cursor down",
-    ),
-    ci(Command::Nav(NavCmd::MoveUp), "move-up", "Move cursor up"),
-    ci(
-        Command::Nav(NavCmd::HalfPageDown),
-        "half-page-down",
-        "Scroll half a page down",
-    ),
-    ci(
-        Command::Nav(NavCmd::HalfPageUp),
-        "half-page-up",
-        "Scroll half a page up",
-    ),
-    ci(
-        Command::Nav(NavCmd::PageDown),
-        "page-down",
-        "Scroll a full page down",
-    ),
-    ci(
-        Command::Nav(NavCmd::PageUp),
-        "page-up",
-        "Scroll a full page up",
-    ),
-    ci(
-        Command::Nav(NavCmd::GotoTop),
-        "goto-top",
-        "Go to the first line",
-    ),
-    ci(
-        Command::Nav(NavCmd::GotoBottom),
-        "goto-bottom",
-        "Go to the last line",
-    ),
-    ci(
-        Command::Nav(NavCmd::NextSection),
-        "next-section",
-        "Jump to next section heading",
-    ),
-    ci(
-        Command::Nav(NavCmd::PrevSection),
-        "prev-section",
-        "Jump to previous section heading",
-    ),
-    ci(
-        Command::Nav(NavCmd::ParentSection),
-        "parent-section",
-        "Jump to parent section",
-    ),
-    ci(
-        Command::Fold(FoldCmd::Toggle),
-        "toggle-section",
-        "Collapse/expand section at point",
-    ),
-    ci(
-        Command::Fold(FoldCmd::ToggleRec),
-        "fold-toggle-rec",
-        "Toggle the fold at point recursively",
-    ),
-    ci(
-        Command::Fold(FoldCmd::Open),
-        "fold-open",
-        "Open the fold at point",
-    ),
-    ci(
-        Command::Fold(FoldCmd::OpenRec),
-        "fold-open-rec",
-        "Open the fold at point recursively",
-    ),
-    ci(
-        Command::Fold(FoldCmd::Close),
-        "fold-close",
-        "Close the fold at point (or its parent)",
-    ),
-    ci(
-        Command::Fold(FoldCmd::CloseRec),
-        "fold-close-rec",
-        "Close the fold at point recursively",
-    ),
-    ci(
-        Command::Fold(FoldCmd::OpenAll),
-        "fold-open-all",
-        "Open all folds",
-    ),
-    ci(
-        Command::Fold(FoldCmd::CloseAll),
-        "fold-close-all",
-        "Close all folds",
-    ),
-    ci(
-        Command::Fold(FoldCmd::OpenLevel),
-        "fold-less",
-        "Open one more level of folds",
-    ),
-    ci(
-        Command::Fold(FoldCmd::CloseLevel),
-        "fold-more",
-        "Close one more level of folds",
-    ),
     ci(
         Command::Stage,
         "stage",
@@ -193,16 +80,6 @@ pub const COMMANDS: &[CommandInfo<Command>] = &[
         "Unstage all staged changes",
     ),
     ci(Command::Discard, "discard", "Discard the change at point"),
-    ci(
-        Command::Visit,
-        "visit",
-        "Show the thing at point (commit/stash)",
-    ),
-    ci(
-        Command::Search,
-        "search",
-        "Incremental search in the buffer",
-    ),
     ci(
         Command::SearchNext,
         "search-next",
@@ -327,79 +204,80 @@ pub const COMMANDS: &[CommandInfo<Command>] = &[
         "todo-abort",
         "Rebase todo: close without rebasing",
     ),
-    ci(Command::Help, "help", "Show key bindings"),
-    ci(
-        Command::ProcessLog,
-        "process-log",
-        "Show the git process log",
-    ),
     ci(
         Command::ShowRefs,
         "show-refs",
         "Show branches, remotes and tags",
     ),
-    ci(
-        Command::Copy,
-        "copy",
-        "Copy the value at point to the clipboard",
-    ),
-    ci(
-        Command::CopyRevision,
-        "copy-revision",
-        "Copy the buffer's revision to the clipboard",
-    ),
 ];
 
 impl crate::ui::command::Command for Command {
-    const ALL: &'static [CommandInfo<Self>] = COMMANDS;
+    const OWN: &'static [CommandInfo<Self>] = COMMANDS;
+
+    fn shared(self) -> Option<Shared> {
+        match self {
+            Command::Shared(cmd) => Some(cmd),
+            _ => None,
+        }
+    }
+}
+
+impl From<Shared> for Command {
+    fn from(cmd: Shared) -> Self {
+        Command::Shared(cmd)
+    }
 }
 
 /// The built-in bindings: rugit's keymap.
 pub fn default_keymaps() -> Keymaps<BufferKind, Command> {
-    use Command::*;
+    use Command::{Discard, SearchNext, SearchPrev, ShowRefs, Stage, StageAll, Todo, Transient};
+    use Command::{Unstage, UnstageAll};
     use NavCmd::*;
+    use Shared::{Copy, CopyRevision, Fold, Help, Nav, ProcessLog, Quit, Refresh};
+    use Shared::{Search, SwitchBackend, Visit};
+    let s = Command::Shared;
     // The mnemonic keys are adapted to vim-style bindings: j/k/n/N,
     // g and z prefixes, and V (line selection) keep their vim roles, so
     // revert sits on "_", discard on "x", reset on "O" and stash on "Z".
     let mut global = Keymap::default();
     for (spec, cmd) in [
-        ("q", Quit),
-        ("g r", Refresh),
-        ("j", Nav(MoveDown)),
-        ("DOWN", Nav(MoveDown)),
-        ("k", Nav(MoveUp)),
-        ("UP", Nav(MoveUp)),
-        ("C-d", Nav(HalfPageDown)),
-        ("C-u", Nav(HalfPageUp)),
-        ("C-f", Nav(PageDown)),
-        ("C-b", Nav(PageUp)),
-        ("PGDN", Nav(HalfPageDown)),
-        ("PGUP", Nav(HalfPageUp)),
-        ("HOME", Nav(GotoTop)),
-        ("g g", Nav(GotoTop)),
-        ("END", Nav(GotoBottom)),
-        ("G", Nav(GotoBottom)),
-        ("C-j", Nav(NextSection)),
-        ("g j", Nav(NextSection)),
-        ("C-k", Nav(PrevSection)),
-        ("g k", Nav(PrevSection)),
-        ("g h", Nav(ParentSection)),
-        ("^", Nav(ParentSection)),
-        ("TAB", Fold(FoldCmd::Toggle)),
-        ("z a", Fold(FoldCmd::Toggle)),
-        ("z A", Fold(FoldCmd::ToggleRec)),
-        ("z o", Fold(FoldCmd::Open)),
-        ("z O", Fold(FoldCmd::OpenRec)),
-        ("z c", Fold(FoldCmd::Close)),
-        ("z C", Fold(FoldCmd::CloseRec)),
-        ("z r", Fold(FoldCmd::OpenLevel)),
-        ("z R", Fold(FoldCmd::OpenAll)),
-        ("z m", Fold(FoldCmd::CloseLevel)),
-        ("z M", Fold(FoldCmd::CloseAll)),
-        ("z j", Nav(NextSection)),
-        ("z k", Nav(PrevSection)),
-        ("RET", Visit),
-        ("/", Search),
+        ("q", s(Quit)),
+        ("g r", s(Refresh)),
+        ("j", s(Nav(MoveDown))),
+        ("DOWN", s(Nav(MoveDown))),
+        ("k", s(Nav(MoveUp))),
+        ("UP", s(Nav(MoveUp))),
+        ("C-d", s(Nav(HalfPageDown))),
+        ("C-u", s(Nav(HalfPageUp))),
+        ("C-f", s(Nav(PageDown))),
+        ("C-b", s(Nav(PageUp))),
+        ("PGDN", s(Nav(HalfPageDown))),
+        ("PGUP", s(Nav(HalfPageUp))),
+        ("HOME", s(Nav(GotoTop))),
+        ("g g", s(Nav(GotoTop))),
+        ("END", s(Nav(GotoBottom))),
+        ("G", s(Nav(GotoBottom))),
+        ("C-j", s(Nav(NextSection))),
+        ("g j", s(Nav(NextSection))),
+        ("C-k", s(Nav(PrevSection))),
+        ("g k", s(Nav(PrevSection))),
+        ("g h", s(Nav(ParentSection))),
+        ("^", s(Nav(ParentSection))),
+        ("TAB", s(Fold(FoldCmd::Toggle))),
+        ("z a", s(Fold(FoldCmd::Toggle))),
+        ("z A", s(Fold(FoldCmd::ToggleRec))),
+        ("z o", s(Fold(FoldCmd::Open))),
+        ("z O", s(Fold(FoldCmd::OpenRec))),
+        ("z c", s(Fold(FoldCmd::Close))),
+        ("z C", s(Fold(FoldCmd::CloseRec))),
+        ("z r", s(Fold(FoldCmd::OpenLevel))),
+        ("z R", s(Fold(FoldCmd::OpenAll))),
+        ("z m", s(Fold(FoldCmd::CloseLevel))),
+        ("z M", s(Fold(FoldCmd::CloseAll))),
+        ("z j", s(Nav(NextSection))),
+        ("z k", s(Nav(PrevSection))),
+        ("RET", s(Visit)),
+        ("/", s(Search)),
         ("n", SearchNext),
         ("N", SearchPrev),
         ("c", Transient(Menu::Commit)),
@@ -419,11 +297,12 @@ pub fn default_keymaps() -> Keymaps<BufferKind, Command> {
         ("l", Transient(Menu::Log)),
         ("o", Transient(Menu::Submodule)),
         ("W", Transient(Menu::Worktree)),
-        ("y s", Copy),
+        ("y s", s(Copy)),
         ("y r", ShowRefs),
-        ("y b", CopyRevision),
-        ("?", Help),
-        ("`", ProcessLog),
+        ("y b", s(CopyRevision)),
+        ("?", s(Help)),
+        ("$", s(ProcessLog)),
+        ("g t", s(SwitchBackend)),
     ] {
         global.bind(spec, cmd);
     }

@@ -451,11 +451,10 @@ pub fn help_lines<C: Command>(
             Style::new().fg(t.menu_title).bold(),
         )));
         for (keys, cmd) in bindings {
-            let info = cmd.info();
             lines.push(Line::from(vec![
                 Span::styled(format!(" {keys:<10}"), Style::new().fg(t.key)),
-                Span::styled(format!("{:<20}", info.name), Style::new().fg(t.command)),
-                Span::raw(info.desc.to_string()),
+                Span::styled(format!("{:<20}", cmd.name()), Style::new().fg(t.command)),
+                Span::raw(cmd.desc().to_string()),
             ]));
         }
         lines.push(Line::default());

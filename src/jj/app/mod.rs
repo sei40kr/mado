@@ -37,7 +37,7 @@ use crate::jj::op::{DiffQuery, Invalid, LogQuery, OperationId, RepoPath, Revset}
 use crate::jj::types::{DiffArea, FileDiff, LogRow, OpLogRow, RevisionView, StatusSnapshot};
 use crate::jj::{Jj, JjError, Outcome};
 use crate::theme::Theme;
-use crate::ui::command::NavCmd;
+use crate::ui::command::{NavCmd, Shared};
 use crate::ui::keymap::{KeyPress, Keymaps};
 use crate::ui::pane::Pane;
 use crate::ui::transient::OpenMenu;
@@ -190,6 +190,8 @@ pub struct App {
     pub snapshot: Option<StatusSnapshot>,
     pub search: SearchState,
     pub should_quit: bool,
+    /// `g t` asked the session to switch backends.
+    pub switch_requested: bool,
     editor_request: Option<EditorRequest>,
     /// Text to place on the system clipboard. The main loop owns the
     /// terminal, so it performs the copy after `update`.
@@ -239,6 +241,7 @@ impl App {
             snapshot: None,
             search: SearchState::default(),
             should_quit: false,
+            switch_requested: false,
             editor_request: None,
             clipboard_request: None,
             refresh_gen: 0,
@@ -323,21 +326,8 @@ impl App {
     /// Pure router, like `update`: an arm that grows a body gets extracted
     /// into a submodule method.
     fn dispatch(&mut self, cmd: Command) {
-        let height = 40; // page motions use a nominal height; follow() clamps
         match cmd {
-            Command::Quit => self.quit_or_pop(),
-            Command::Refresh => {
-                self.refresh_current();
-                self.message = Some("refreshing".into());
-            }
-            // While a search is active, n/p walk matches instead of sections.
-            Command::Nav(NavCmd::NextSection) if self.search.query.is_some() => self.search_move(1),
-            Command::Nav(NavCmd::PrevSection) if self.search.query.is_some() => {
-                self.search_move(-1)
-            }
-            Command::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
-            Command::Fold(fold) => self.pane_mut(|p| p.fold(fold)),
-            Command::Visit => self.visit_at_point(),
+            Command::Shared(cmd) => self.shared(cmd),
             Command::AbandonOrRestore => self.abandon_or_restore_at_point(),
             Command::Edit => self.edit_at_point(),
             Command::Absorb => self.absorb(),
@@ -346,18 +336,42 @@ impl App {
             Command::Evolog => self.evolog_at_point(),
             Command::Undo => self.run_bg("undo", |jj| jj.undo()),
             Command::Redo => self.run_bg("redo", |jj| jj.redo()),
-            Command::Search => self.start_search(),
             Command::Transient(menu) => self.open_transient(menu),
             Command::OpRestore => self.op_restore_at_point(),
-            Command::Help => {
-                self.show_help = true;
-                self.help_scroll = 0;
-            }
             Command::OpLog => self.open_op_log(),
-            Command::ProcessLog => self.open_process_log(),
-            Command::Copy => self.copy_at_point(),
-            Command::CopyRevision => self.copy_buffer_revision(),
         }
+    }
+
+    /// The commands every backend has; a router like `dispatch`.
+    fn shared(&mut self, cmd: Shared) {
+        let height = 40; // page motions use a nominal height; follow() clamps
+        match cmd {
+            Shared::Quit => self.quit_or_pop(),
+            Shared::Refresh => self.refresh_announced(),
+            // While a search is active, n/p walk matches instead of sections.
+            Shared::Nav(NavCmd::NextSection) if self.search.query.is_some() => self.search_move(1),
+            Shared::Nav(NavCmd::PrevSection) if self.search.query.is_some() => self.search_move(-1),
+            Shared::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
+            Shared::Fold(fold) => self.pane_mut(|p| p.fold(fold)),
+            Shared::Visit => self.visit_at_point(),
+            Shared::Search => self.start_search(),
+            Shared::Help => self.open_help(),
+            Shared::ProcessLog => self.open_process_log(),
+            Shared::Copy => self.copy_at_point(),
+            Shared::CopyRevision => self.copy_buffer_revision(),
+            Shared::SwitchBackend => self.switch_requested = true,
+        }
+    }
+
+    /// The explicit (`g r`) refresh, which says so.
+    fn refresh_announced(&mut self) {
+        self.refresh_current();
+        self.message = Some("refreshing".into());
+    }
+
+    fn open_help(&mut self) {
+        self.show_help = true;
+        self.help_scroll = 0;
     }
 
     fn quit_or_pop(&mut self) {
