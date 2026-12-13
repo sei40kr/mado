@@ -150,11 +150,16 @@ pub fn parse_workspaces(text: &str) -> Vec<WorkspaceRow> {
         .collect()
 }
 
-/// Parse `jj resolve --list` output: one `path    description` per line.
+/// Parse `jj resolve --list` output: one `path    description` per line,
+/// as the path and jj's description of the conflict ("2-sided conflict").
 /// (jj exits non-zero when there are no conflicts; callers pass "" then.)
-pub fn parse_conflict_list(text: &str) -> Vec<RepoPath> {
+pub fn parse_conflict_list(text: &str) -> Vec<(RepoPath, String)> {
     text.lines()
-        .filter_map(|l| RepoPath::parse(l.split_whitespace().next()?).ok())
+        .filter_map(|l| {
+            let l = l.trim();
+            let (path, kind) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
+            Some((RepoPath::parse(path).ok()?, kind.trim().to_string()))
+        })
         .collect()
 }
 
@@ -379,13 +384,19 @@ mod tests {
     }
 
     #[test]
-    fn conflict_list_takes_first_column() {
-        let raw = "src/main.rs    2-sided conflict\nREADME.md    2-sided conflict\n";
-        let paths: Vec<String> = parse_conflict_list(raw)
-            .iter()
-            .map(ToString::to_string)
+    fn conflict_list_splits_path_and_kind() {
+        let raw = "src/main.rs    2-sided conflict\nREADME.md    3-sided conflict\n";
+        let rows: Vec<(String, String)> = parse_conflict_list(raw)
+            .into_iter()
+            .map(|(p, kind)| (p.to_string(), kind))
             .collect();
-        assert_eq!(paths, ["src/main.rs", "README.md"]);
+        assert_eq!(
+            rows,
+            [
+                ("src/main.rs".to_string(), "2-sided conflict".to_string()),
+                ("README.md".to_string(), "3-sided conflict".to_string()),
+            ]
+        );
     }
 
     #[test]

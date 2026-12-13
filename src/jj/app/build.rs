@@ -10,16 +10,61 @@ use ratatui::text::{Line, Span};
 
 use crate::jj::Outcome;
 use crate::jj::app::section::{Group, Section, SectionValue};
-use crate::jj::op::Revset;
+use crate::jj::op::{BookmarkRef, Revset};
 use crate::jj::types::{DiffArea, FileDiff, LogRow, OpLogRow, RevEntry, StatusSnapshot};
 use crate::theme::Theme;
+use crate::ui::diff;
+
+/// Log rows sit this far in under their heading.
+const INDENT: &str = "  ";
 
 fn heading_style() -> Style {
     Style::new().add_modifier(Modifier::BOLD)
 }
 
-fn group_heading(t: &Theme, text: String) -> Line<'static> {
-    Line::from(Span::styled(text, heading_style().fg(t.section_heading)))
+/// What jj says in parentheses: "(empty)", "(no description set)".
+fn label_style() -> Style {
+    Style::new().dim().italic()
+}
+
+/// ` text ` on a background, as the canvas draws bookmarks and counts.
+fn chip(text: &str, style: Style) -> Span<'static> {
+    Span::styled(format!(" {text} "), style)
+}
+
+fn count_chip(t: &Theme, n: usize) -> Span<'static> {
+    chip(&n.to_string(), Style::new().bg(t.badge_bg).fg(t.badge_fg))
+}
+
+fn conflict_chip_style(t: &Theme) -> Style {
+    Style::new().bg(t.conflict).fg(t.pill_fg).bold()
+}
+
+/// A status group: its title (the breadcrumb too) and what follows it on
+/// the heading line, foldable with a marker.
+fn group_section(
+    t: &Theme,
+    key: &str,
+    group: Group,
+    title: &str,
+    after: Vec<Span<'static>>,
+) -> Section {
+    let mut heading = vec![Span::styled(
+        title.to_string(),
+        heading_style().fg(t.section_heading),
+    )];
+    if !after.is_empty() {
+        heading.push(Span::raw(" "));
+        heading.extend(after);
+    }
+    let mut g = Section::new(0, key, SectionValue::Group(group), Line::from(heading));
+    g.fold_marker = true;
+    g.crumb = Some(title.to_string());
+    g
+}
+
+fn basename(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
 /// A log heading: "Log Graph", then the log arguments in parentheses when any
@@ -42,47 +87,61 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, log_revset: Option<&Revset>) 
     root.body = header_lines(t, s).into_iter().map(Rc::new).collect();
 
     if !s.conflicts.is_empty() {
-        let mut g = Section::new(
-            0,
+        let n = s.conflicts.len().to_string();
+        let mut g = group_section(
+            t,
             "group:conflicts",
-            SectionValue::Group(Group::Conflicts),
-            group_heading(t, format!("Conflicts ({})", s.conflicts.len())),
+            Group::Conflicts,
+            "Conflicts",
+            vec![chip(&n, conflict_chip_style(t))],
         );
-        for path in &s.conflicts {
-            g.children.push(Section::new(
+        for (path, kind) in &s.conflicts {
+            let mut spans = vec![
+                Span::raw("    "),
+                Span::styled("×", Style::new().fg(t.conflict).bold()),
+                Span::raw("  "),
+            ];
+            spans.extend(diff::path_spans(path.as_str()));
+            let mut row = Section::new(
                 g.id,
                 &format!("conflict:{path}"),
                 SectionValue::Text,
-                Line::from(Span::styled(
-                    format!("conflict   {path}"),
-                    Style::new().fg(t.conflict),
-                )),
-            ));
+                Line::from(spans),
+            );
+            row.margin = Some(Line::from(Span::styled(
+                kind.clone(),
+                Style::new().fg(t.conflict),
+            )));
+            row.crumb = Some(basename(path.as_str()));
+            g.children.push(row);
         }
         root.children.push(g);
     }
 
     if !s.diff.is_empty() {
-        let mut g = Section::new(
-            0,
+        let mut g = group_section(
+            t,
             "group:changes",
-            SectionValue::Group(Group::Changes),
-            group_heading(t, format!("Working copy changes ({})", s.diff.len())),
+            Group::Changes,
+            "Working copy changes",
+            vec![count_chip(t, s.diff.len())],
         );
-        for fd in s.diff.iter() {
-            g.children
-                .push(file_section(t, g.id, DiffArea::WorkingCopy, fd));
+        g.children = file_sections(t, g.id, DiffArea::WorkingCopy, &s.diff);
+        // Files open folded; TAB shows a file's hunks.
+        for file in &mut g.children {
+            file.collapsed = true;
         }
         root.children.push(g);
     }
 
     // A lone workspace is the one you are in; listing it says nothing.
     if s.workspaces.len() > 1 {
-        let mut g = Section::new(
-            0,
+        let mut g = group_section(
+            t,
             "group:workspaces",
-            SectionValue::Group(Group::Workspaces),
-            group_heading(t, format!("Workspaces ({})", s.workspaces.len())),
+            Group::Workspaces,
+            "Workspaces",
+            vec![count_chip(t, s.workspaces.len())],
         );
         for w in &s.workspaces {
             let marker = if w.current { "@ " } else { "  " };
@@ -91,7 +150,7 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, log_revset: Option<&Revset>) 
             } else {
                 Style::new()
             };
-            g.children.push(Section::new(
+            let mut row = Section::new(
                 g.id,
                 &format!("workspace:{}", w.name),
                 SectionValue::Workspace {
@@ -99,24 +158,25 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, log_revset: Option<&Revset>) 
                     target: w.target.clone(),
                 },
                 Line::from(vec![
+                    Span::raw(INDENT),
                     Span::styled(format!("{marker}{}", w.name), name_style),
                     Span::raw(" "),
                     Span::styled(w.target.to_string(), Style::new().fg(t.change_id)),
                     Span::raw(" "),
                     Span::raw(w.subject.clone()),
                 ]),
-            ));
+            );
+            row.crumb = Some(w.name.to_string());
+            g.children.push(row);
         }
         root.children.push(g);
     }
 
     if !s.log.is_empty() {
-        let mut g = Section::new(
-            0,
-            "group:log",
-            SectionValue::Group(Group::Log),
-            group_heading(t, log_title(log_revset, None)),
-        );
+        let after = log_revset
+            .map(|r| vec![Span::styled(format!("({r})"), Style::new().dim())])
+            .unwrap_or_default();
+        let mut g = group_section(t, "group:log", Group::Log, "Log Graph", after);
         push_log_rows(t, &mut g, &s.log);
         root.children.push(g);
     }
@@ -134,49 +194,64 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot, log_revset: Option<&Revset>) 
 fn header_lines(t: &Theme, s: &StatusSnapshot) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     if let Some(wc) = &s.working_copy {
-        out.push(rev_header_line(t, "Working copy :", wc));
+        out.push(rev_header_line(t, "Working copy", wc));
     }
     for p in &s.parents {
-        out.push(rev_header_line(t, "Parent       :", p));
-    }
-    if !s.conflicts.is_empty() {
-        out.push(Line::from(vec![
-            Span::styled("State        : ".to_string(), Style::new().dim()),
-            Span::styled(
-                "unresolved conflicts".to_string(),
-                Style::new().fg(t.conflict).bold(),
-            ),
-        ]));
+        out.push(rev_header_line(t, "Parent", p));
     }
     out
 }
 
-/// `<label> <change-id> <commit-id> <bookmarks> <markers> <subject>` — the
-/// status header's revision lines, mirroring `jj status` output.
+/// `<label> <glyph> <change-id> <commit-id>  <decorations> <subject>`: the
+/// status header's revision lines.
 fn rev_header_line(t: &Theme, label: &str, rev: &RevEntry) -> Line<'static> {
-    let mut spans = vec![Span::styled(format!("{label} "), Style::new().dim())];
-    spans.extend(id_spans(
-        t,
-        rev.change_id.as_str(),
-        rev.change_id_prefix_len,
-        Style::new().fg(t.change_id).bold(),
-    ));
-    spans.push(Span::raw(" "));
-    spans.extend(id_spans(
-        t,
-        rev.commit_id.as_str(),
-        rev.commit_id_prefix_len,
-        Style::new().fg(t.commit_id),
-    ));
-    spans.push(Span::raw(" "));
+    let mut spans = vec![
+        Span::styled(format!("{label:<14}"), Style::new().dim()),
+        Span::styled(node_glyph(rev), node_style(t, rev)),
+        Span::raw(" "),
+    ];
+    spans.extend(rev_ids(t, rev));
+    spans.push(Span::raw("  "));
     spans.extend(decoration_spans(t, rev));
     spans.push(subject_span(t, rev));
     Line::from(spans)
 }
 
+/// The glyph jj's graph gives `rev`, for places drawn without the graph.
+pub(crate) fn node_glyph(rev: &RevEntry) -> &'static str {
+    if rev.is_working_copy {
+        "@"
+    } else if rev.has_conflict {
+        "×"
+    } else if rev.is_immutable {
+        "◆"
+    } else {
+        "○"
+    }
+}
+
+/// The style of `rev`'s graph node: @ working copy, × conflict, ◆
+/// immutable, ○ the rest.
+pub(crate) fn node_style(t: &Theme, rev: &RevEntry) -> Style {
+    if rev.is_working_copy {
+        Style::new().fg(t.working_copy).bold()
+    } else if rev.has_conflict {
+        Style::new().fg(t.conflict).bold()
+    } else if rev.is_immutable {
+        Style::new().fg(t.immutable)
+    } else {
+        Style::new().fg(t.graph)
+    }
+}
+
 /// An id as jj shows it: the unique prefix in `prefix_style`, the rest in the
 /// `id_rest` role, dimmed.
-fn id_spans(t: &Theme, id: &str, prefix_len: usize, prefix_style: Style) -> [Span<'static>; 2] {
+pub(crate) fn id_spans(
+    t: &Theme,
+    id: &str,
+    prefix_len: usize,
+    prefix_style: Style,
+) -> [Span<'static>; 2] {
     let (prefix, rest) = id.split_at(prefix_len.min(id.len()));
     [
         Span::styled(prefix.to_string(), prefix_style),
@@ -184,66 +259,134 @@ fn id_spans(t: &Theme, id: &str, prefix_len: usize, prefix_style: Style) -> [Spa
     ]
 }
 
-/// Bookmark/tag/state decorations shared by header and log rows.
+pub(crate) fn change_id_spans(t: &Theme, rev: &RevEntry) -> [Span<'static>; 2] {
+    id_spans(
+        t,
+        rev.change_id.as_str(),
+        rev.change_id_prefix_len,
+        Style::new().fg(t.change_id).bold(),
+    )
+}
+
+/// The change id, then the commit id.
+pub(crate) fn rev_ids(t: &Theme, rev: &RevEntry) -> Vec<Span<'static>> {
+    let mut spans = change_id_spans(t, rev).to_vec();
+    spans.push(Span::raw(" "));
+    spans.extend(id_spans(
+        t,
+        rev.commit_id.as_str(),
+        rev.commit_id_prefix_len,
+        Style::new().fg(t.commit_id).bold(),
+    ));
+    spans
+}
+
+/// A bookmark as a chip: local ones in the bookmark role, remote ones in
+/// the remote role.
+pub(crate) fn bookmark_chip(t: &Theme, b: &BookmarkRef) -> Span<'static> {
+    let style = match b {
+        BookmarkRef::Local(_) => Style::new().fg(t.bookmark).bg(t.chip_bookmark_bg),
+        BookmarkRef::Remote(_) => Style::new().fg(t.branch_remote).bg(t.chip_remote_bg),
+    };
+    chip(&b.to_string(), style)
+}
+
+pub(crate) fn tag_chip(t: &Theme, tag: &str) -> Span<'static> {
+    chip(tag, Style::new().fg(t.tag).bg(t.chip_tag_bg))
+}
+
+/// What jj marks a revision with, before its subject: a conflict or
+/// divergence as a chip, bookmarks and tags as chips, the workspaces whose
+/// working copy it is, and the hidden / empty labels. Each ends in a space.
 fn decoration_spans(t: &Theme, rev: &RevEntry) -> Vec<Span<'static>> {
     let mut out = Vec::new();
-    for b in &rev.bookmarks {
-        out.push(Span::styled(
-            b.to_string(),
-            Style::new().fg(t.bookmark).bold(),
-        ));
+    let mut push = |span: Span<'static>| {
+        out.push(span);
         out.push(Span::raw(" "));
+    };
+    if rev.has_conflict {
+        push(chip("conflict", conflict_chip_style(t)));
+    }
+    if rev.is_divergent {
+        push(chip(
+            "divergent",
+            Style::new().fg(t.warning).bg(t.chip_tag_bg),
+        ));
+    }
+    for b in &rev.bookmarks {
+        push(bookmark_chip(t, b));
     }
     for tag in rev.tags.split_whitespace() {
-        out.push(Span::styled(tag.to_string(), Style::new().fg(t.tag).bold()));
-        out.push(Span::raw(" "));
+        push(tag_chip(t, tag));
     }
     for wc in rev.working_copies.split_whitespace() {
-        out.push(Span::styled(
+        push(Span::styled(
             wc.to_string(),
             Style::new().fg(t.working_copy),
         ));
-        out.push(Span::raw(" "));
-    }
-    if rev.has_conflict {
-        out.push(Span::styled(
-            "(conflict)".to_string(),
-            Style::new().fg(t.conflict),
-        ));
-        out.push(Span::raw(" "));
-    }
-    if rev.is_divergent {
-        out.push(Span::styled(
-            "(divergent)".to_string(),
-            Style::new().fg(t.error),
-        ));
-        out.push(Span::raw(" "));
     }
     if rev.is_hidden {
-        out.push(Span::styled("(hidden)".to_string(), Style::new().dim()));
-        out.push(Span::raw(" "));
+        push(Span::styled("(hidden)", label_style()));
     }
     if rev.is_empty && !rev.is_root {
-        out.push(Span::styled(
-            "(empty)".to_string(),
-            Style::new().fg(t.empty_marker),
-        ));
-        out.push(Span::raw(" "));
+        push(Span::styled("(empty)", label_style()));
     }
     out
 }
 
-fn subject_span(t: &Theme, rev: &RevEntry) -> Span<'static> {
+pub(crate) fn subject_span(t: &Theme, rev: &RevEntry) -> Span<'static> {
     if rev.is_root {
         Span::styled("root()".to_string(), Style::new().fg(t.root))
     } else if rev.subject.is_empty() {
-        Span::styled(
-            "(no description set)".to_string(),
-            Style::new().fg(t.no_description),
-        )
+        Span::styled("(no description set)".to_string(), label_style())
     } else {
         Span::raw(rev.subject.clone())
     }
+}
+
+/// Characters of a graph prefix that are edges rather than a node.
+fn is_edge(c: char) -> bool {
+    c == ' ' || "│├─╯╮╭╰┤┬┴┼~|/\\".contains(c)
+}
+
+/// A graph prefix padded to `width` columns: edges dimmed, the node in
+/// `node`.
+fn graph_spans(t: &Theme, graph: &str, width: usize, node: Style) -> Vec<Span<'static>> {
+    let edge = Style::new().fg(t.graph).dim();
+    let pad = width.saturating_sub(graph.chars().count());
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for c in graph.chars().chain(std::iter::repeat_n(' ', pad)) {
+        let style = if is_edge(c) { edge } else { node };
+        match spans.last_mut() {
+            Some(s) if s.style == style => s.content.to_mut().push(c),
+            _ => spans.push(Span::styled(c.to_string(), style)),
+        }
+    }
+    spans
+}
+
+/// The widest graph prefix among `rows`' revisions, so their ids line up.
+fn graph_width(rows: &[LogRow]) -> usize {
+    rows.iter()
+        .filter_map(|r| match r {
+            LogRow::Rev(e) => Some(e.graph.chars().count()),
+            LogRow::Graph(_) => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// A pure graph line ("├─╯", "~  (elided revisions)"), its graph padded to
+/// `width` and any text after it dimmed.
+fn graph_line(t: &Theme, line: &str, width: usize) -> Line<'static> {
+    let split = line.find(|c: char| !is_edge(c)).unwrap_or(line.len());
+    let (graph, text) = line.split_at(split);
+    let mut spans = vec![Span::raw(INDENT)];
+    spans.extend(graph_spans(t, graph, width, Style::new()));
+    if !text.is_empty() {
+        spans.push(Span::styled(text.to_string(), Style::new().dim()));
+    }
+    Line::from(spans)
 }
 
 /// Append log rows to `parent` as revision sections. Pure graph lines
@@ -252,6 +395,7 @@ fn subject_span(t: &Theme, rev: &RevEntry) -> Span<'static> {
 /// with a multi-line description starts folded to its subject.
 pub fn push_log_rows(t: &Theme, parent: &mut Section, rows: &[LogRow]) {
     let parent_id = parent.id;
+    let width = graph_width(rows);
     for row in rows {
         match row {
             LogRow::Rev(e) => {
@@ -262,23 +406,24 @@ pub fn push_log_rows(t: &Theme, parent: &mut Section, rows: &[LogRow]) {
                         change_id: e.change_id.clone(),
                         commit_id: e.commit_id.clone(),
                     },
-                    rev_log_line(t, e),
+                    rev_log_line(t, e, width),
                 );
-                sec.margin = Some(log_margin(t, e));
+                sec.margin = log_margin(t, e);
+                sec.crumb = Some(e.change_id.to_string());
                 for (graph, text) in &e.body {
-                    sec.push_body(Line::from(vec![
-                        Span::styled(graph.clone(), Style::new().fg(t.graph).dim()),
-                        Span::raw(text.clone()),
-                    ]));
+                    let mut spans = vec![Span::raw(INDENT)];
+                    spans.extend(graph_spans(t, graph, width, Style::new()));
+                    spans.push(Span::raw(format!("  {text}")));
+                    sec.push_body(Line::from(spans));
                 }
                 sec.folded_body = folded_graph(&e.graph, &e.body)
-                    .map(|g| Rc::new(Line::from(Span::styled(g, Style::new().fg(t.graph).dim()))))
+                    .map(|g| Rc::new(graph_line(t, &g, width)))
                     .collect();
                 sec.collapsed = !e.body.is_empty();
                 parent.children.push(sec);
             }
             LogRow::Graph(g) => {
-                let line = Line::from(Span::styled(g.clone(), Style::new().fg(t.graph).dim()));
+                let line = graph_line(t, g, width);
                 match parent.children.last_mut() {
                     Some(last) => {
                         let line = Rc::new(line);
@@ -310,69 +455,131 @@ fn folded_graph<'a>(
     })
 }
 
-/// One log row: graph prefix, change id, decorations, subject.
-fn rev_log_line(t: &Theme, e: &RevEntry) -> Line<'static> {
-    let graph_style = if e.is_working_copy {
-        Style::new().fg(t.working_copy).bold()
-    } else if e.is_immutable {
-        Style::new().fg(t.immutable)
-    } else {
-        Style::new().fg(t.graph).dim()
-    };
-    let mut spans = vec![Span::styled(e.graph.clone(), graph_style)];
-    spans.extend(id_spans(
-        t,
-        e.change_id.as_str(),
-        e.change_id_prefix_len,
-        Style::new().fg(t.change_id).bold(),
-    ));
-    spans.push(Span::raw(" "));
+/// One log row: graph prefix, change and commit ids, decorations, subject.
+fn rev_log_line(t: &Theme, e: &RevEntry, width: usize) -> Line<'static> {
+    let mut spans = vec![Span::raw(INDENT)];
+    spans.extend(graph_spans(t, &e.graph, width, node_style(t, e)));
+    spans.extend(rev_ids(t, e));
+    spans.push(Span::raw("  "));
     spans.extend(decoration_spans(t, e));
     let mut subject = subject_span(t, e);
-    if e.is_working_copy {
+    if e.is_working_copy && !e.subject.is_empty() {
         subject.style = subject.style.patch(heading_style());
     }
     spans.push(subject);
     Line::from(spans)
 }
 
-/// The log's right-margin block: commit id, author and date, space-separated,
-/// skipping the empty ones.
-fn log_margin(t: &Theme, e: &RevEntry) -> Line<'static> {
-    let mut spans = id_spans(
-        t,
-        e.commit_id.as_str(),
-        e.commit_id_prefix_len,
-        Style::new().fg(t.commit_id),
-    )
-    .to_vec();
-    for (text, color) in [(e.author.as_str(), t.log_author), (log_date(e), t.log_date)] {
-        if !text.is_empty() {
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled(text.to_string(), Style::new().fg(color)));
-        }
+/// The log's right margin: the author in a fixed column, then the short
+/// date right-aligned.
+fn log_margin(t: &Theme, e: &RevEntry) -> Option<Line<'static>> {
+    let date = log_date(e);
+    if e.author.is_empty() && date.is_empty() {
+        return None;
     }
-    Line::from(spans)
+    Some(Line::from(vec![
+        Span::styled(
+            format!("{:<10.10}", e.author),
+            Style::new().fg(t.log_author),
+        ),
+        Span::styled(format!("{date:>4}"), Style::new().fg(t.log_date)),
+    ]))
 }
 
-/// The relative date without its " ago" suffix. The root commit's committer
-/// timestamp is the Unix epoch, which jj renders as a meaningless
-/// "56 years ago" — suppress it.
-fn log_date(e: &RevEntry) -> &str {
+/// The short relative date ("3h"). The root commit's committer timestamp
+/// is the Unix epoch, which jj renders as a meaningless "56 years ago" —
+/// suppress it.
+fn log_date(e: &RevEntry) -> String {
     if e.is_root {
-        ""
+        String::new()
     } else {
-        e.date.strip_suffix(" ago").unwrap_or(&e.date)
+        short_age(&e.date)
     }
 }
 
-/// A file section with its hunks as children — shared by status and
-/// revision buffers.
-pub fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) -> Section {
-    let name = match &fd.old_path {
-        Some(old) => format!("{old} -> {}", fd.path),
-        None => fd.path.to_string(),
+/// jj's relative time ("3 hours ago") in a few columns ("3h"). "now" and
+/// anything else unrecognised pass through.
+pub(crate) fn short_age(ago: &str) -> String {
+    let Some(rest) = ago.strip_suffix(" ago") else {
+        return ago.to_string();
     };
+    let mut words = rest.split(' ');
+    let (Some(n), Some(unit), None) = (words.next(), words.next(), words.next()) else {
+        return rest.to_string();
+    };
+    let unit = match unit.trim_end_matches('s') {
+        "second" => "s",
+        "minute" => "m",
+        "hour" => "h",
+        "day" => "d",
+        "week" => "w",
+        "month" => "mo",
+        "year" => "y",
+        _ => return rest.to_string(),
+    };
+    format!("{n}{unit}")
+}
+
+/// The letter `jj diff --summary` gives a file, in its colour.
+fn status_letter(t: &Theme, fd: &FileDiff) -> Span<'static> {
+    let (letter, color) = if fd.is_new {
+        ("A", t.diff_add)
+    } else if fd.is_deleted {
+        ("D", t.diff_remove)
+    } else if fd.old_path.is_some() {
+        ("R", t.file_status)
+    } else {
+        ("M", t.file_status)
+    };
+    Span::styled(letter, Style::new().fg(color))
+}
+
+/// How many lines a file adds and removes.
+pub(crate) fn file_counts(fd: &FileDiff) -> (usize, usize) {
+    fd.hunks.iter().fold((0, 0), |(a, r), h| {
+        let (ha, hr) = diff::count(&h.lines);
+        (a + ha, r + hr)
+    })
+}
+
+/// `M  src/ui/render.rs`: a file's status letter and path, after `indent`.
+pub(crate) fn file_line(t: &Theme, indent: &str, fd: &FileDiff) -> Vec<Span<'static>> {
+    let mut spans = vec![Span::raw(indent.to_string()), status_letter(t, fd)];
+    spans.push(Span::raw("  "));
+    if let Some(old) = &fd.old_path {
+        spans.push(Span::styled(format!("{old} → "), Style::new().dim()));
+    }
+    spans.extend(diff::path_spans(fd.path.as_str()));
+    spans
+}
+
+/// File sections with their hunks as children, each with a diffstat bar in
+/// the margin scaled to the largest change among `files` — shared by status
+/// and revision buffers.
+pub fn file_sections(
+    t: &Theme,
+    parent_id: u64,
+    area: DiffArea,
+    files: &[FileDiff],
+) -> Vec<Section> {
+    let counts: Vec<(usize, usize)> = files.iter().map(file_counts).collect();
+    let most = counts.iter().map(|(a, r)| a + r).max().unwrap_or(0);
+    let width = diff::stat_width(counts.iter().copied());
+    files
+        .iter()
+        .zip(counts)
+        .map(|(fd, (added, removed))| {
+            let mut sec = file_section(t, parent_id, area, fd);
+            if added + removed > 0 {
+                sec.margin = Some(diff::stat(t, added, removed, most, width));
+            }
+            sec
+        })
+        .collect()
+}
+
+/// A file section with its hunks as children.
+fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) -> Section {
     let mut sec = Section::new(
         parent_id,
         &format!("file:{}", fd.path),
@@ -380,21 +587,21 @@ pub fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) ->
             area,
             path: fd.path.clone(),
         },
-        Line::from(vec![
-            Span::styled(
-                format!("{}   ", fd.status_word()),
-                Style::new().fg(t.file_status),
-            ),
-            Span::styled(name, heading_style()),
-        ]),
+        Line::from(file_line(t, INDENT, fd)),
     );
+    sec.fold_marker = true;
+    sec.crumb = Some(basename(fd.path.as_str()));
     if fd.is_binary {
         sec.push_body(Line::from(Span::styled(
-            "(binary file)".to_string(),
+            "      (binary file)".to_string(),
             Style::new().dim(),
         )));
     }
     for (hunk_idx, hunk) in fd.hunks.iter().enumerate() {
+        let mut header = diff::hunk_header(t, &hunk.header);
+        header
+            .spans
+            .insert(0, Span::styled("      ", Style::new().bg(t.hunk_header_bg)));
         let mut h = Section::new(
             sec.id,
             &format!("hunk:{}", hunk.old_start),
@@ -403,27 +610,21 @@ pub fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) ->
                 path: fd.path.clone(),
                 hunk_idx,
             },
-            Line::from(Span::styled(
-                hunk.header.clone(),
-                Style::new().fg(t.hunk_header).bg(t.hunk_header_bg),
-            )),
+            header,
         );
-        for l in &hunk.lines {
-            h.push_body(diff_line(t, l));
+        h.crumb = Some(format!("hunk {}", hunk_idx + 1));
+        for mut line in diff::hunk_lines(t, hunk.old_start, hunk.new_start, &hunk.lines) {
+            // The indent keeps the line's background, so a changed line
+            // stays one band.
+            let bg = line.spans.first().and_then(|s| s.style.bg);
+            let mut indent = Style::new();
+            indent.bg = bg;
+            line.spans.insert(0, Span::styled("    ", indent));
+            h.push_body(line);
         }
         sec.children.push(h);
     }
     sec
-}
-
-fn diff_line(t: &Theme, l: &str) -> Line<'static> {
-    let style = match l.as_bytes().first() {
-        Some(b'+') => Style::new().fg(t.diff_add).bg(t.diff_add_bg),
-        Some(b'-') => Style::new().fg(t.diff_remove).bg(t.diff_remove_bg),
-        Some(b'\\') => Style::new().dim(),
-        _ => Style::new(),
-    };
-    Line::from(Span::styled(l.to_string(), style))
 }
 
 /// Revision buffer (RET on a revision): header text followed by the diff as
@@ -434,10 +635,7 @@ pub fn build_revision(t: &Theme, header: &str, files: &[FileDiff]) -> Section {
         .lines()
         .map(|l| Rc::new(Line::from(l.to_string())))
         .collect();
-    for fd in files.iter() {
-        root.children
-            .push(file_section(t, 0, DiffArea::Committed, fd));
-    }
+    root.children = file_sections(t, 0, DiffArea::Committed, files);
     root
 }
 
@@ -602,12 +800,15 @@ pub(super) mod tests {
     #[test]
     fn ids_split_into_prefix_and_rest() {
         let t = Theme::default();
-        let line = rev_header_line(&t, "@", &rev("abc", "s"));
+        let line = rev_header_line(&t, "Parent", &rev("abc", "s"));
         let text: Vec<&str> = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert_eq!(text[1..6], ["a", "bc", " ", "ab", "cd1234"]);
-        assert_eq!(line.spans[1].style.fg, Some(t.change_id));
-        assert_eq!(line.spans[2].style, Style::new().fg(t.id_rest).dim());
-        assert_eq!(line.spans[4].style.fg, Some(t.commit_id));
+        assert_eq!(
+            text[..8],
+            ["Parent        ", "○", " ", "a", "bc", " ", "ab", "cd1234"]
+        );
+        assert_eq!(line.spans[3].style.fg, Some(t.change_id));
+        assert_eq!(line.spans[4].style, Style::new().fg(t.id_rest).dim());
+        assert_eq!(line.spans[6].style.fg, Some(t.commit_id));
     }
 
     #[test]
@@ -628,9 +829,10 @@ pub(super) mod tests {
             }
         );
         // The graph line attaches to the preceding revision's body.
-        assert_eq!(root.children[0].body[0].to_string(), "│");
+        assert_eq!(root.children[0].body[0].to_string().trim(), "│");
         let margin = root.children[0].margin.as_ref().unwrap();
-        assert_eq!(margin.to_string(), "abcd1234 Ada 2 days");
+        assert_eq!(margin.to_string(), "Ada         2d");
+        assert_eq!(root.children[0].crumb.as_deref(), Some("abc"));
     }
 
     #[test]
@@ -643,7 +845,7 @@ pub(super) mod tests {
         let sec = &root.children[0];
         assert!(sec.heading.to_string().ends_with("ws@ first"));
         let body: Vec<String> = sec.body.iter().map(|l| l.to_string()).collect();
-        assert_eq!(body, ["│  ", "│  more"]);
+        assert_eq!(body, ["  │    ", "  │    more"]);
         assert!(sec.collapsed);
     }
 
@@ -661,9 +863,78 @@ pub(super) mod tests {
         let folded: Vec<String> = root.children[0]
             .folded_body
             .iter()
-            .map(|l| l.to_string())
+            .map(|l| l.to_string().trim().to_string())
             .collect();
         assert_eq!(folded, ["~", "", "├─╯"]);
+    }
+
+    #[test]
+    fn graphs_pad_to_the_widest_so_ids_line_up() {
+        let t = Theme::default();
+        let mut side = rev("def", "side");
+        side.graph = "│ ○  ".into();
+        let rows = [
+            LogRow::Rev(rev("abc", "main")),
+            LogRow::Rev(side),
+            LogRow::Graph("~  (elided revisions)".into()),
+        ];
+        let root = build_log(&t, "Log", &rows);
+        let lines: Vec<String> = root
+            .children
+            .iter()
+            .map(|c| c.heading.to_string())
+            .collect();
+        assert_eq!(lines[0], "  ○    abc abcd1234  main");
+        assert_eq!(lines[1], "  │ ○  def abcd1234  side");
+        assert_eq!(
+            root.children[1].body[0].to_string(),
+            "  ~    (elided revisions)"
+        );
+        // The node is drawn apart from the dimmed edges.
+        let node = root.children[1]
+            .heading
+            .spans
+            .iter()
+            .find(|s| s.content == "○")
+            .unwrap();
+        assert_eq!(node.style, Style::new().fg(t.graph));
+    }
+
+    #[test]
+    fn decorations_become_chips_and_labels() {
+        let t = Theme::default();
+        let mut e = rev("abc", "");
+        e.has_conflict = true;
+        e.is_divergent = true;
+        e.is_hidden = true;
+        e.is_empty = true;
+        e.tags = "v0.1.0".into();
+        e.bookmarks = vec![
+            BookmarkRef::parse("main").unwrap(),
+            BookmarkRef::parse("main@origin").unwrap(),
+        ];
+        let line = rev_log_line(&t, &e, 3);
+        assert!(line.to_string().ends_with(
+            "  conflict   divergent   main   main@origin   v0.1.0  (hidden) (empty) (no description set)"
+        ));
+        let span = |text: &str| line.spans.iter().find(|s| s.content == text).unwrap();
+        assert_eq!(span(" main ").style.bg, Some(t.chip_bookmark_bg));
+        assert_eq!(span(" main@origin ").style.bg, Some(t.chip_remote_bg));
+        assert_eq!(span(" v0.1.0 ").style.bg, Some(t.chip_tag_bg));
+        assert_eq!(span(" conflict ").style.bg, Some(t.conflict));
+        assert_eq!(span("(empty)").style, Style::new().dim().italic());
+    }
+
+    #[test]
+    fn short_age_keeps_a_number_and_a_unit() {
+        assert_eq!(short_age("3 seconds ago"), "3s");
+        assert_eq!(short_age("1 minute ago"), "1m");
+        assert_eq!(short_age("2 hours ago"), "2h");
+        assert_eq!(short_age("1 day ago"), "1d");
+        assert_eq!(short_age("2 weeks ago"), "2w");
+        assert_eq!(short_age("3 months ago"), "3mo");
+        assert_eq!(short_age("56 years ago"), "56y");
+        assert_eq!(short_age("now"), "now");
     }
 
     #[test]
@@ -684,7 +955,8 @@ pub(super) mod tests {
         e.is_working_copy = true;
         let root = build_log(&t, "Log", &[LogRow::Rev(e)]);
         let heading = &root.children[0].heading;
-        assert_eq!(heading.spans[0].style.fg, Some(t.working_copy));
+        assert_eq!(heading.spans[1].content, "@");
+        assert_eq!(heading.spans[1].style.fg, Some(t.working_copy));
     }
 
     #[test]
@@ -713,8 +985,7 @@ pub(super) mod tests {
         assert!(!text.contains("(empty)"));
         assert!(!text.contains("(no description set)"));
         // The root's bogus committer timestamp must not leak into the margin.
-        let margin = root.children[0].margin.as_ref().unwrap();
-        assert_eq!(margin.to_string(), "abcd1234");
+        assert!(root.children[0].margin.is_none());
     }
 
     #[test]
@@ -722,14 +993,16 @@ pub(super) mod tests {
         let t = Theme::default();
         let mut wc = rev("sym", "wip");
         wc.is_working_copy = true;
+        let mut parent = rev("twm", "first");
+        parent.is_immutable = true;
         let snapshot = StatusSnapshot {
             working_copy: Some(wc),
-            parents: vec![rev("twm", "first")],
+            parents: vec![parent],
             ..StatusSnapshot::default()
         };
         let root = build_status(&t, &snapshot, None);
-        assert!(root.body[0].to_string().starts_with("Working copy :"));
-        assert!(root.body[1].to_string().starts_with("Parent       :"));
+        assert!(root.body[0].to_string().starts_with("Working copy  @ sym"));
+        assert!(root.body[1].to_string().starts_with("Parent        ◆ twm"));
     }
 
     #[test]
@@ -737,7 +1010,10 @@ pub(super) mod tests {
         let t = Theme::default();
         let snapshot = StatusSnapshot {
             working_copy: Some(rev("sym", "wip")),
-            conflicts: vec![RepoPath::parse("src/main.rs").unwrap()],
+            conflicts: vec![(
+                RepoPath::parse("src/main.rs").unwrap(),
+                "2-sided conflict".into(),
+            )],
             diff: std::sync::Arc::new(vec![FileDiff::new(RepoPath::parse("a.txt").unwrap())]),
             log: vec![LogRow::Rev(rev("abc", "first"))],
             ..StatusSnapshot::default()
@@ -750,7 +1026,50 @@ pub(super) mod tests {
             .collect();
         assert_eq!(
             headings,
-            vec!["Conflicts (1)", "Working copy changes (1)", "Log Graph"]
+            vec!["Conflicts  1 ", "Working copy changes  1 ", "Log Graph"]
+        );
+        assert!(root.children.iter().all(|g| g.fold_marker));
+        let conflict = &root.children[0].children[0];
+        assert_eq!(conflict.heading.to_string(), "    ×  src/main.rs");
+        assert_eq!(
+            conflict.margin.as_ref().unwrap().to_string(),
+            "2-sided conflict"
+        );
+    }
+
+    #[test]
+    fn working_copy_files_fold_with_a_diffstat_in_the_margin() {
+        use crate::jj::types::Hunk;
+        let t = Theme::default();
+        let mut file = FileDiff::new(RepoPath::parse("src/ui/render.rs").unwrap());
+        file.hunks.push(Hunk {
+            old_start: 3,
+            old_count: 1,
+            new_start: 3,
+            new_count: 2,
+            header: "@@ -3,1 +3,2 @@ fn draw".into(),
+            lines: vec!["-old".into(), "+new".into(), "+more".into()],
+        });
+        let snapshot = StatusSnapshot {
+            diff: std::sync::Arc::new(vec![file]),
+            ..StatusSnapshot::default()
+        };
+        let root = build_status(&t, &snapshot, None);
+        let file = &root.children[0].children[0];
+        assert!(file.collapsed && file.fold_marker);
+        assert_eq!(file.heading.to_string(), "  M  src/ui/render.rs");
+        assert_eq!(file.crumb.as_deref(), Some("render.rs"));
+        assert_eq!(file.margin.as_ref().unwrap().to_string(), "+2 −1  ▰▰▰▰▰▰▰▰");
+        let hunk = &file.children[0];
+        assert_eq!(hunk.crumb.as_deref(), Some("hunk 1"));
+        let body: Vec<String> = hunk.body.iter().map(|l| l.to_string()).collect();
+        assert_eq!(
+            body,
+            [
+                "       3     │ -old",
+                "           3 │ +new",
+                "           4 │ +more",
+            ]
         );
     }
 
@@ -775,11 +1094,10 @@ pub(super) mod tests {
         snapshot.workspaces.push(row("ws2", false));
         let root = build_status(&t, &snapshot, None);
         let group = &root.children[0];
-        assert_eq!(group.heading.to_string(), "Workspaces (2)");
-        assert_eq!(group.children[0].heading.to_string(), "@ default abc wip");
-        assert_eq!(group.children[1].heading.to_string(), "  ws2 abc wip");
+        assert_eq!(group.heading.to_string(), "Workspaces  2 ");
+        assert_eq!(group.children[0].heading.to_string(), "  @ default abc wip");
+        assert_eq!(group.children[1].heading.to_string(), "    ws2 abc wip");
     }
-
     #[test]
     fn op_log_rows_become_operation_sections() {
         let t = Theme::default();

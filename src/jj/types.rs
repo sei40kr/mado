@@ -151,8 +151,9 @@ pub struct StatusSnapshot {
     pub working_copy: Option<RevEntry>,
     /// Parents of @.
     pub parents: Vec<RevEntry>,
-    /// Paths with unresolved conflicts in @.
-    pub conflicts: Vec<RepoPath>,
+    /// Paths with unresolved conflicts in @, each with jj's description of
+    /// the conflict ("2-sided conflict").
+    pub conflicts: Vec<(RepoPath, String)>,
     /// Diff of @ against its parents. `Arc`-shared with the status pane,
     /// which needs the same diffs for dispatch — a large diff must not be
     /// deep-copied per refresh.

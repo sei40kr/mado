@@ -64,3 +64,30 @@ fn snapshot_log_section_follows_the_configured_revset() {
         .count();
     assert_eq!(revs, 1);
 }
+
+#[test]
+fn snapshot_lists_conflicts_with_their_kind() {
+    let repo = Repo::init()
+        .file("a.txt", "base\n")
+        .describe("base")
+        .new_change("left")
+        .file("a.txt", "left\n")
+        .new_change_on("@--", "right")
+        .file("a.txt", "right\n")
+        .jj(&[
+            "new",
+            "-m",
+            "merge",
+            "description(substring:left)",
+            "description(substring:right)",
+        ]);
+
+    let snapshot = repo.cli().snapshot(None).unwrap();
+
+    let conflicts: Vec<(String, String)> = snapshot
+        .conflicts
+        .into_iter()
+        .map(|(path, kind)| (path.to_string(), kind))
+        .collect();
+    assert_eq!(conflicts, [("a.txt".into(), "2-sided conflict".into())]);
+}
