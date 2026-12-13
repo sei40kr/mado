@@ -23,4 +23,4 @@ expression: render(&mut app)
 "│ s   Squash                                                           │"
 "│ S   Instant squash                                                   │"
 "└──────────────────────────────────────────────────────────────────────┘"
-" mado:                                                                  "
+" GIT COMMIT                                                             "

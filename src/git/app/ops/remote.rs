@@ -220,7 +220,7 @@ mod tests {
         fake.set_variable(&origin(RemoteVar::TagOpt), "--no-tags");
         keys(&mut app, "M");
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        terminal.draw(|f| app.draw(f)).unwrap();
+        terminal.draw(|f| app.draw(f, f.area())).unwrap();
         insta::assert_snapshot!(terminal.backend());
     }
 

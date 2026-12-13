@@ -390,7 +390,7 @@ mod tests {
         fake.set_variable(&Variable::RemotePushDefault, "origin");
         keys(&mut app, "b");
         let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
-        terminal.draw(|f| app.draw(f)).unwrap();
+        terminal.draw(|f| app.draw(f, f.area())).unwrap();
         insta::assert_snapshot!(terminal.backend());
     }
 

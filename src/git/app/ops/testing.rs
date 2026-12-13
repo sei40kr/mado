@@ -41,7 +41,7 @@ pub(super) fn render_menu(menu: Menu) -> TestBackend {
     let mut app = status_app().0;
     app.open_transient(menu);
     let mut terminal = Terminal::new(TestBackend::new(72, 30)).unwrap();
-    terminal.draw(|f| app.draw(f)).unwrap();
+    terminal.draw(|f| app.draw(f, f.area())).unwrap();
     terminal.backend().clone()
 }
 

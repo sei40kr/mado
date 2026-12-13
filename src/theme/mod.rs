@@ -85,6 +85,16 @@ theme! {
     warning:         Color::Yellow   => "warning",           // busy indicator, confirm
     error:           Color::Red      => "error",
     success:         Color::Green    => "success",
+    pill_git:        Color::Blue     => "pill-git",          // bottom-bar pill and top-bar segment, git
+    pill_jj:         Color::Magenta  => "pill-jj",           // the same for jj
+    pill_fg:         Color::Black    => "pill-fg",           // text on a pill
+    badge_bg:        Color::DarkGray => "badge-bg",          // "colocated", the inactive backend segment
+    badge_fg:        Color::Gray     => "badge-fg",
+    band_bg:         Color::Reset    => "band-bg",           // the git backend's warning band (text: warning)
+    toast_success_bg: Color::Reset   => "toast-success-bg",  // text and border: success
+    toast_error_bg:  Color::Reset    => "toast-error-bg",    // text and border: error
+    toast_warning_bg: Color::Reset   => "toast-warning-bg",  // text and border: warning
+    toast_info_bg:   Color::Reset    => "toast-info-bg",     // text and border: message
     // Menus (transient / which-key / help)
     key:             Color::Yellow   => "key",
     input_prompt:    Color::Yellow   => "input-prompt",       // minibuffer "> "

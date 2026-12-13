@@ -161,7 +161,7 @@ mod tests {
         let (mut app, _fake, _rx) = status_app();
         keys(&mut app, "f-p");
         let mut terminal = Terminal::new(TestBackend::new(72, 22)).unwrap();
-        terminal.draw(|f| app.draw(f)).unwrap();
+        terminal.draw(|f| app.draw(f, f.area())).unwrap();
         insta::assert_snapshot!(terminal.backend());
     }
 

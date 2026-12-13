@@ -228,6 +228,17 @@ impl From<Shared> for Command {
     }
 }
 
+impl BufferKind {
+    /// The name the bottom bar's pill shows ("PROCESS LOG").
+    pub fn mode_name(self) -> String {
+        let (name, _) = BUFFERS
+            .iter()
+            .find(|(_, k)| *k == self)
+            .expect("every buffer kind has a name");
+        name.replace('-', " ").to_uppercase()
+    }
+}
+
 /// Buffer kinds by the name config uses for them (`[git.keys.<name>]`).
 pub const BUFFERS: &[(&str, BufferKind)] = &[
     ("status", BufferKind::Status),

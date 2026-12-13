@@ -23,4 +23,4 @@ expression: render(&mut status_app().0)
 "Recent commits                                                          "
 "abc1234 main second                                                     "
 "def5678 first                                                           "
-" mado:                                                                  "
+" GIT STATUS                                                             "

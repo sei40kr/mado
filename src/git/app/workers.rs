@@ -2,6 +2,7 @@
 //! generations, and process-log bookkeeping.
 
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::git::app::BufferKind;
 use crate::git::app::build;
@@ -10,6 +11,7 @@ use crate::git::types::{LogEntry, RefEntry, RevisionView, StatusSnapshot};
 use crate::git::{Git, GitError, Outcome};
 
 use super::{App, Buffer, Event};
+use crate::ui::toast::Toast;
 
 /// Entries kept in the process log. Each keeps its command's full output,
 /// so an unbounded log would grow for the whole session.
@@ -30,9 +32,16 @@ impl App {
         let git = self.git.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
+            let started = Instant::now();
             let outcome = op(&*git).unwrap_or_else(failed);
             git.refresh_index();
-            let _ = tx.send(Event::GitDone { desc, outcome }.into());
+            let took = started.elapsed();
+            let event = Event::GitDone {
+                desc,
+                outcome,
+                took,
+            };
+            let _ = tx.send(event.into());
         });
     }
 
@@ -139,8 +148,9 @@ impl App {
         }
     }
 
-    pub(super) fn on_git_done(&mut self, desc: String, outcome: Outcome) {
+    pub(super) fn on_git_done(&mut self, desc: String, outcome: Outcome, took: Duration) {
         self.busy = None;
+        self.toast_outcome(&outcome, took);
         self.message = Some(if outcome.ok() {
             format!("{desc} done")
         } else {
@@ -156,8 +166,14 @@ impl App {
         self.after_mutation();
     }
 
-    pub fn on_editor_done(&mut self, desc: String, outcome: Result<Outcome, GitError>) {
+    pub fn on_editor_done(
+        &mut self,
+        desc: String,
+        outcome: Result<Outcome, GitError>,
+        took: Duration,
+    ) {
         let outcome = outcome.unwrap_or_else(failed);
+        self.toast_outcome(&outcome, took);
         self.message = Some(if outcome.ok() {
             format!("{desc} done")
         } else {
@@ -165,6 +181,16 @@ impl App {
         });
         self.push_process_entry(outcome);
         self.after_mutation();
+    }
+
+    fn toast_outcome(&mut self, outcome: &Outcome, took: Duration) {
+        self.toasts.push(Toast::finished(
+            &outcome.cmd,
+            outcome.status,
+            &outcome.output,
+            took,
+            None,
+        ));
     }
 
     pub(super) fn after_mutation(&mut self) {
@@ -270,7 +296,7 @@ impl App {
             build::build_process_log(&self.theme, &self.process_log, self.process_log_dropped);
         self.buffers.push(Buffer::new(
             BufferKind::ProcessLog,
-            "git process log".into(),
+            "process log".into(),
             root,
         ));
     }

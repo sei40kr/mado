@@ -1,10 +1,12 @@
-//! Drawing: pane lines with cursor highlight, status bar, and the overlay
-//! stack (transient panel, which-key, help, confirm prompt). The kernel
-//! draws from a `Screen` the backend hands it each frame.
+//! Drawing: the top bar, pane lines with cursor highlight, the bottom bar
+//! with its backend and mode pill, and the overlay stack (transient panel,
+//! which-key, help, confirm prompt). The kernel draws from a `Screen` the
+//! backend hands it each frame, and the top bar from a `TopBar` the
+//! session hands it.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthChar;
@@ -16,13 +18,26 @@ use crate::ui::keymap::{KeyPress, Keymap, format_keys};
 use crate::ui::pane::Pane;
 use crate::ui::transient::OpenMenu;
 
+/// The prompt of the buffer-search input; the bottom bar names its mode
+/// SEARCH.
+pub const SEARCH_PROMPT: &str = "Search";
+
+/// The bottom bar's pill: the backend's name in its colour, then the mode.
+pub struct Pill<'a> {
+    /// "GIT", "JJ".
+    pub backend: &'a str,
+    pub color: Color,
+    /// The kind of buffer in front ("STATUS", "LOG"); an open transient,
+    /// prompt, search, confirm or help names the mode instead.
+    pub buffer: &'a str,
+}
+
 /// Everything one frame shows, borrowed from the backend's state. `V` is the
 /// backend's section value, `A` its transient action.
 pub struct Screen<'a, V, A> {
     pub theme: &'a Theme,
     pub scrolloff: usize,
-    /// Title of the buffer in front, shown in the status bar.
-    pub title: &'a str,
+    pub pill: Pill<'a>,
     /// The pane of the buffer in front.
     pub pane: Option<&'a mut Pane<V>>,
     /// The active buffer-search query: matches are highlighted and counted.
@@ -42,8 +57,8 @@ pub struct Screen<'a, V, A> {
     pub help: Option<(Vec<Line<'static>>, &'a mut usize)>,
 }
 
-pub fn draw<V, A>(f: &mut Frame, mut s: Screen<V, A>) {
-    let area = f.area();
+/// Draw `s` into `area`, the screen below the top bar.
+pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
     if area.height < 2 {
         return;
     }
@@ -379,17 +394,21 @@ fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
         return;
     }
 
-    let mut left: Vec<Span> = vec![Span::styled(
-        format!(" {} ", s.title),
-        Style::new().add_modifier(Modifier::BOLD),
-    )];
+    let mode = mode(s);
+    let mut left: Vec<Span> = vec![
+        Span::styled(
+            format!(" {} {mode} ", s.pill.backend),
+            Style::new().bg(s.pill.color).fg(t.pill_fg).bold(),
+        ),
+        Span::raw(" "),
+    ];
     if let Some(busy) = s.busy {
         left.push(Span::styled(
-            format!("  {busy}…"),
+            format!("{} {busy}", spinner()),
             Style::new().fg(t.warning),
         ));
     } else if let Some(msg) = s.message {
-        left.push(Span::styled(format!("  {msg}"), Style::new().fg(t.message)));
+        left.push(Span::styled(msg.to_string(), Style::new().fg(t.message)));
     }
 
     let left_width = area.width.saturating_sub(right.len() as u16);
@@ -405,6 +424,100 @@ fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
             Rect::new(area.x + left_width, area.y, area.width - left_width, 1),
         );
     }
+}
+
+/// The mode the bottom bar's pill names after the backend.
+fn mode<V, A>(s: &Screen<V, A>) -> String {
+    if s.confirm.is_some() {
+        "CONFIRM".into()
+    } else if let Some(input) = s.input {
+        match input.mode {
+            _ if input.prompt == SEARCH_PROMPT => "SEARCH".into(),
+            crate::ui::input::InputMode::Plain => "INPUT".into(),
+            _ => "PICK".into(),
+        }
+    } else if s.help.is_some() {
+        "HELP".into()
+    } else if let Some(transient) = s.transient {
+        transient.title().to_uppercase()
+    } else {
+        s.pill.buffer.to_string()
+    }
+}
+
+/// A braille spinner frame; the main loop ticks while something is busy.
+fn spinner() -> char {
+    const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    FRAMES[(ms / 80 % FRAMES.len() as u128) as usize]
+}
+
+/// One backend's segment in the top bar.
+pub struct Segment<'a> {
+    pub name: &'a str,
+    pub color: Color,
+    /// The backend driving the session.
+    pub active: bool,
+    /// Whether `g t` can reach it in this repository; struck through if not.
+    pub available: bool,
+}
+
+/// What the top bar shows: mado, the repository, the buffer in front and
+/// the backends.
+pub struct TopBar<'a> {
+    /// The repository root, for display.
+    pub repo: &'a str,
+    pub colocated: bool,
+    /// The buffer in front (not coloured).
+    pub title: &'a str,
+    pub backends: [Segment<'a>; 2],
+    /// The key that switches backends, as a hint.
+    pub switch_key: Option<String>,
+}
+
+pub fn draw_top_bar(f: &mut Frame, area: Rect, t: &Theme, bar: &TopBar) {
+    let base = Style::new().bg(t.bar_bg).fg(t.bar_fg);
+    let badge = Style::new().bg(t.badge_bg).fg(t.badge_fg);
+    let mut left = vec![
+        Span::raw(" mado").bold(),
+        Span::raw(format!("  {}  ", bar.repo)).dim(),
+    ];
+    if bar.colocated {
+        left.push(Span::styled(" colocated ", badge));
+        left.push(Span::raw("  "));
+    }
+    left.push(Span::raw(bar.title.to_string()));
+    let mut right = vec![Span::raw("backend ").dim()];
+    for seg in &bar.backends {
+        let mut style = if seg.active {
+            Style::new().bg(seg.color).fg(t.pill_fg).bold()
+        } else {
+            badge
+        };
+        if !seg.available {
+            style = style.add_modifier(Modifier::CROSSED_OUT);
+        }
+        right.push(Span::styled(format!(" {} ", seg.name), style));
+    }
+    if let Some(key) = &bar.switch_key {
+        right.push(Span::raw(format!("  {key} ")).dim());
+    } else {
+        right.push(Span::raw(" "));
+    }
+    let right = Line::from(right);
+    let right_width = (right.width() as u16).min(area.width);
+    let left_width = area.width - right_width;
+    f.render_widget(
+        Paragraph::new(sanitize_line(&Line::from(left))).style(base),
+        Rect::new(area.x, area.y, left_width, 1),
+    );
+    f.render_widget(
+        Paragraph::new(right).style(base),
+        Rect::new(area.x + left_width, area.y, right_width, 1),
+    );
 }
 
 /// Bordered panel anchored to the bottom of the screen (transient/which-key).

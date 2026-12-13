@@ -19,4 +19,4 @@ expression: render(&mut app)
 "│ a   Log all revisions                                                │"
 "│ o   Log another revset                                               │"
 "└──────────────────────────────────────────────────────────────────────┘"
-" mado:                                                                  "
+" JJ LOG                                                                 "

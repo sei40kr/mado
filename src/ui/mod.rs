@@ -7,4 +7,5 @@ pub mod keymap;
 pub mod pane;
 pub mod render;
 pub mod section;
+pub mod toast;
 pub mod transient;

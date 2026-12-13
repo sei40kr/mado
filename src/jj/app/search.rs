@@ -18,10 +18,12 @@ impl App {
         // Search reacts to every keystroke and restores the cursor on abort;
         // an empty submit clears the query rather than being rejected.
         self.input = Some(
-            Input::plain("Search", |app, value| app.search_submit(value))
-                .on_change(|app, query| app.search_preview(query.to_string()))
-                .on_cancel(|app| app.restore_search_origin())
-                .allow_empty(),
+            Input::plain(crate::ui::render::SEARCH_PROMPT, |app, value| {
+                app.search_submit(value)
+            })
+            .on_change(|app, query| app.search_preview(query.to_string()))
+            .on_cancel(|app| app.restore_search_origin())
+            .allow_empty(),
         );
     }
 

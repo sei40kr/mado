@@ -1,13 +1,19 @@
 //! Hand the kernel this frame's state to draw.
 
 use ratatui::Frame;
+use ratatui::layout::Rect;
 
-use crate::ui::render::{self, Screen, help_lines};
+use crate::ui::render::{self, Pill, Screen, help_lines};
 
-use super::App;
+use super::{App, BufferKind};
 
 impl App {
-    pub fn draw(&mut self, f: &mut Frame) {
+    /// The buffer in front's title, for the top bar.
+    pub fn title(&self) -> &str {
+        self.buffers.last().map_or("", |b| b.title.as_str())
+    }
+
+    pub fn draw(&mut self, f: &mut Frame, area: Rect) {
         let help = self.show_help.then(|| {
             let local = self
                 .buffers
@@ -20,16 +26,20 @@ impl App {
         } else {
             self.which_key_candidates()
         };
-        let (title, pane) = match self.buffers.last_mut() {
-            Some(b) => (b.title.as_str(), Some(&mut b.pane)),
-            None => ("", None),
-        };
+        let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
+        let buffer = kind.mode_name();
+        let pane = self.buffers.last_mut().map(|b| &mut b.pane);
         render::draw(
             f,
+            area,
             Screen {
                 theme: &self.theme,
                 scrolloff: self.scrolloff,
-                title,
+                pill: Pill {
+                    backend: "GIT",
+                    color: self.theme.pill_git,
+                    buffer: &buffer,
+                },
                 pane,
                 search: self.search.query.as_deref(),
                 pending: &self.pending,
@@ -56,7 +66,7 @@ mod tests {
 
     fn render(app: &mut App) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(72, 22)).unwrap();
-        terminal.draw(|f| app.draw(f)).unwrap();
+        terminal.draw(|f| app.draw(f, f.area())).unwrap();
         terminal.backend().clone()
     }
 

@@ -2,14 +2,17 @@
 //! generations, and process-log bookkeeping.
 
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::jj::app::BufferKind;
 use crate::jj::app::build;
+use crate::jj::app::command::Command;
 use crate::jj::op::{DiffQuery, LogQuery, OperationId, Revset};
 use crate::jj::types::{LogRow, OpLogRow, RevisionView, StatusSnapshot};
 use crate::jj::{Jj, JjError, Outcome};
 
 use super::{App, Buffer, Event};
+use crate::ui::toast::Toast;
 
 /// Entries kept in the `$` process log. Each keeps its command's full
 /// output, so an unbounded log would grow for the whole session.
@@ -27,12 +30,19 @@ impl App {
         let jj = self.jj.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
+            let started = Instant::now();
             let outcome = op(&*jj).unwrap_or_else(|e| Outcome {
                 cmd: "jj".into(),
                 status: -1,
                 output: e.to_string(),
             });
-            let _ = tx.send(Event::JjDone { desc, outcome }.into());
+            let took = started.elapsed();
+            let event = Event::JjDone {
+                desc,
+                outcome,
+                took,
+            };
+            let _ = tx.send(event.into());
         });
     }
 
@@ -168,8 +178,9 @@ impl App {
     }
 
     /// A background jj mutation finished: record it and refresh.
-    pub(super) fn on_jj_done(&mut self, desc: String, outcome: Outcome) {
+    pub(super) fn on_jj_done(&mut self, desc: String, outcome: Outcome, took: Duration) {
         self.busy = None;
+        self.toast_outcome(&outcome, took);
         if outcome.status != 0 {
             let first = outcome
                 .output
@@ -184,6 +195,19 @@ impl App {
         self.push_process_entry(outcome);
         self.refresh_process_log_pane();
         self.refresh_current_and_status();
+    }
+
+    /// A toast for a finished mutation; a success names the key that
+    /// undoes it.
+    fn toast_outcome(&mut self, outcome: &Outcome, took: Duration) {
+        let undo = self.keymaps.global.keys_for(Command::Undo);
+        self.toasts.push(Toast::finished(
+            &outcome.cmd,
+            outcome.status,
+            &outcome.output,
+            took,
+            undo.as_deref(),
+        ));
     }
 
     /// After a mutation, refresh the status snapshot and — when a query buffer
@@ -318,12 +342,18 @@ impl App {
     }
 
     /// The editor ran in the foreground; record the result and refresh.
-    pub fn on_editor_done(&mut self, desc: String, outcome: Result<Outcome, JjError>) {
+    pub fn on_editor_done(
+        &mut self,
+        desc: String,
+        outcome: Result<Outcome, JjError>,
+        took: Duration,
+    ) {
         let outcome = outcome.unwrap_or_else(|e| Outcome {
             cmd: "jj".into(),
             status: -1,
             output: e.to_string(),
         });
+        self.toast_outcome(&outcome, took);
         self.message = Some(if outcome.ok() {
             format!("{desc} done")
         } else {
@@ -349,7 +379,7 @@ impl App {
             build::build_process_log(&self.theme, &self.process_log, self.process_log_dropped);
         self.buffers.push(Buffer::new(
             BufferKind::ProcessLog,
-            "jj process log".into(),
+            "process log".into(),
             root,
         ));
     }

@@ -242,6 +242,15 @@ impl<C: Command> Keymap<C> {
         out
     }
 
+    /// The shortest key sequence bound to `cmd`, for hints.
+    pub fn keys_for(&self, cmd: C) -> Option<String> {
+        self.bindings()
+            .into_iter()
+            .filter(|(_, c)| *c == cmd)
+            .map(|(keys, _)| keys)
+            .min_by_key(String::len)
+    }
+
     fn collect(&self, prefix: &mut Vec<KeyPress>, out: &mut Vec<(String, C)>) {
         for (k, e) in &self.map {
             prefix.push(*k);

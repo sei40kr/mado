@@ -20,6 +20,35 @@ pub enum Repo {
     Git { root: PathBuf },
 }
 
+impl Repo {
+    pub fn root(&self) -> &Path {
+        match self {
+            Repo::Jj { root, .. } | Repo::Git { root } => root,
+        }
+    }
+
+    /// Whether both backends can drive it.
+    pub fn colocated(&self) -> bool {
+        matches!(
+            self,
+            Repo::Jj {
+                colocated: true,
+                ..
+            }
+        )
+    }
+}
+
+/// `path` with the home directory shortened to `~`, for display.
+pub fn display_path(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     Git,

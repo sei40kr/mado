@@ -26,6 +26,7 @@ mod workers;
 pub use search::SearchState;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 
@@ -40,6 +41,7 @@ use crate::theme::Theme;
 use crate::ui::command::{NavCmd, Shared};
 use crate::ui::keymap::{KeyPress, Keymaps};
 use crate::ui::pane::Pane;
+use crate::ui::toast::Toast;
 use crate::ui::transient::OpenMenu;
 
 type Input = crate::ui::input::Input<App>;
@@ -108,7 +110,11 @@ pub enum Event {
         result: Result<StatusSnapshot, String>,
     },
     /// A background jj mutation finished.
-    JjDone { desc: String, outcome: Outcome },
+    JjDone {
+        desc: String,
+        outcome: Outcome,
+        took: Duration,
+    },
     /// `jj log`/`jj evolog` data for a log buffer arrived. `replace` re-uses
     /// the current log buffer (a refresh) instead of pushing a new one.
     LogReady {
@@ -181,6 +187,8 @@ pub struct App {
     /// Scroll offset of the help overlay; clamped to the content by render.
     pub help_scroll: usize,
     pub message: Option<String>,
+    /// Toasts raised since the session last took them.
+    pub toasts: Vec<Toast>,
     pub busy: Option<String>,
     pub process_log: Vec<Outcome>,
     /// How many old entries have been trimmed off `process_log`; keeps the
@@ -212,14 +220,7 @@ impl App {
         theme: Theme,
         scrolloff: usize,
     ) -> Self {
-        let title = format!(
-            "mado: {}",
-            jj.workspace_root()
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        );
-        let status = Buffer::new(BufferKind::Status, title, Section::root());
+        let status = Buffer::new(BufferKind::Status, "status".into(), Section::root());
         Self {
             jj,
             log_revset: None,
@@ -235,6 +236,7 @@ impl App {
             show_help: false,
             help_scroll: 0,
             message: None,
+            toasts: Vec::new(),
             busy: None,
             process_log: Vec::new(),
             process_log_dropped: 0,
@@ -254,6 +256,16 @@ impl App {
         self.editor_request.take()
     }
 
+    /// Whether ESC means something here: it closes a menu, prompt, confirm
+    /// or help, or drops a pending key sequence.
+    pub fn takes_esc(&self) -> bool {
+        self.confirm.is_some()
+            || self.input.is_some()
+            || self.transient.is_some()
+            || self.show_help
+            || !self.pending.is_empty()
+    }
+
     /// Whether a command waits to hand the terminal to jj (`run_editor`).
     pub fn wants_terminal(&self) -> bool {
         self.editor_request.is_some()
@@ -263,8 +275,9 @@ impl App {
     /// released the terminal — then record its outcome and refresh.
     pub fn run_editor(&mut self) {
         if let Some(req) = self.take_editor_request() {
+            let started = Instant::now();
             let outcome = (req.run)(&*self.jj);
-            self.on_editor_done(req.desc, outcome);
+            self.on_editor_done(req.desc, outcome, started.elapsed());
         }
     }
 
@@ -300,7 +313,11 @@ impl App {
     pub fn update(&mut self, event: Event) {
         match event {
             Event::SnapshotReady { generation, result } => self.on_snapshot(generation, result),
-            Event::JjDone { desc, outcome } => self.on_jj_done(desc, outcome),
+            Event::JjDone {
+                desc,
+                outcome,
+                took,
+            } => self.on_jj_done(desc, outcome, took),
             Event::LogReady {
                 title,
                 query,
@@ -423,7 +440,7 @@ mod tests {
         SquashMessage, SquashOptions, SquashSource,
     };
 
-    pub(super) fn app() -> (App, Arc<FakeJj>, crossbeam_channel::Receiver<AppEvent>) {
+    pub(crate) fn app() -> (App, Arc<FakeJj>, crossbeam_channel::Receiver<AppEvent>) {
         let fake = FakeJj::new();
         let (tx, rx) = crossbeam_channel::unbounded();
         let app = App::new(

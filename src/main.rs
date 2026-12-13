@@ -4,7 +4,8 @@ use std::io::stdout;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use crossbeam_channel::RecvTimeoutError;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::ExecutableCommand;
@@ -12,58 +13,58 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 
-use mado::app::{AppEvent, Backend, Session};
-use mado::git::cli::GitCli;
-use mado::jj::cli::JjCli;
+use mado::app::{AppEvent, Session, Setup, warnings_toast};
 use mado::jj::op::Revset;
 
 fn main() -> Result<()> {
     let cwd = std::env::current_dir()?;
+    let repo = detect::find(&cwd);
     let choice = detect::parse_args(std::env::args().skip(1))
-        .and_then(|flag| detect::choose(detect::find(&cwd).as_ref(), flag));
-    let choice = match choice {
-        Ok(choice) => choice,
-        Err(reason) => {
-            eprintln!("mado: {reason}");
-            std::process::exit(2);
-        }
+        .and_then(|flag| detect::choose(repo.as_ref(), flag));
+    let (Some(repo), Ok(choice)) = (repo, choice.clone()) else {
+        eprintln!("mado: {}", choice.err().unwrap_or_default());
+        std::process::exit(2);
     };
 
     let (cfg, mut warnings) = config::load(config::config_path().as_deref());
     let theme = config::theme(&cfg, &mut warnings);
-    let scrolloff = cfg.scrolloff.unwrap_or(3);
+    let git_keys = config::git_keymaps(&cfg, &mut warnings);
+    let jj_keys = config::jj_keymaps(&cfg, &mut warnings);
+    let log_revset = cfg
+        .log_revset
+        .as_deref()
+        .and_then(|r| match Revset::parse(r) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                warnings.push(format!("config: [jj] log_revset: {e}"));
+                None
+            }
+        });
 
     let (tx, rx) = crossbeam_channel::unbounded::<AppEvent>();
     let input_paused = Arc::new(AtomicBool::new(false));
     event::spawn_input_thread(tx.clone(), input_paused.clone());
 
-    let (backend, _watcher) = match choice {
-        detect::Choice::Jj => {
-            let jj = JjCli::discover(&cwd).context("cannot open the jj repository")?;
-            let watcher = event::spawn_jj_watcher(tx.clone(), &jj.jj_dir);
-            let keymaps = config::jj_keymaps(&cfg, &mut warnings);
-            let mut app = mado::jj::app::App::new(Arc::new(jj), tx, keymaps, theme, scrolloff);
-            if let Some(revset) = cfg.log_revset.as_deref() {
-                match Revset::parse(revset) {
-                    Ok(r) => app.log_revset = Some(r),
-                    Err(e) => warnings.push(format!("config: [jj] log_revset: {e}")),
-                }
-            }
-            app.message = warnings.first().cloned();
-            app.refresh();
-            (Backend::Jj(app), watcher)
-        }
-        detect::Choice::Git => {
-            let git = GitCli::discover(&cwd).context("cannot open the git repository")?;
-            let watcher = event::spawn_git_watcher(tx.clone(), git.git_dir());
-            let keymaps = config::git_keymaps(&cfg, &mut warnings);
-            let mut app = mado::git::app::App::new(Arc::new(git), tx, keymaps, theme, scrolloff);
-            app.message = warnings.first().cloned();
-            app.refresh();
-            (Backend::Git(app), watcher)
+    let setup = Setup {
+        repo,
+        tx,
+        theme,
+        scrolloff: cfg.scrolloff.unwrap_or(3),
+        git_keys,
+        jj_keys,
+        log_revset,
+        guard: cfg.guard,
+    };
+    let mut session = match Session::open(setup, choice) {
+        Ok(session) => session,
+        Err(e) => {
+            eprintln!("mado: {e}");
+            std::process::exit(1);
         }
     };
-    let mut session = Session { backend };
+    if let Some(toast) = warnings_toast(&warnings) {
+        session.toast(toast);
+    }
 
     // From here on the terminal is in raw mode; make sure panics restore it.
     install_panic_hook();
@@ -87,8 +88,20 @@ fn run(
     loop {
         terminal.draw(|f| session.draw(f))?;
 
-        let ev = rx.recv()?;
-        session.update(ev);
+        // Wait for an event; while something animates, only until its next
+        // frame.
+        let first = match session.tick_interval() {
+            None => Some(rx.recv()?),
+            Some(wait) => match rx.recv_timeout(wait) {
+                Ok(ev) => Some(ev),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            },
+        };
+        match first {
+            Some(ev) => session.update(ev),
+            None => session.tick(),
+        }
         // Coalesce whatever else is queued before redrawing.
         while let Ok(ev) = rx.try_recv() {
             session.update(ev);

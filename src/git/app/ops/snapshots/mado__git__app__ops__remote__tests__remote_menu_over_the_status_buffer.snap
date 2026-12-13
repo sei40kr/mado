@@ -25,4 +25,4 @@ expression: terminal.backend()
 "│ C   Configure...                                                             │"
 "│ p   Prune stale branches                                                     │"
 "└──────────────────────────────────────────────────────────────────────────────┘"
-" mado:                                                                          "
+" GIT REMOTE                                                                     "
