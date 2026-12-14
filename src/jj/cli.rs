@@ -69,10 +69,13 @@ pub const EVOLOG_TEMPLATE: &str = concat!(
     "commit.commit_id().shortest(8).prefix().len())",
 );
 
-/// Template for one op-log row; same NUL-framing as `LOG_TEMPLATE`.
+/// Template for one op-log row; same NUL-framing as `LOG_TEMPLATE`. The
+/// root operation reads as `root()`, as jj prints it, with no time.
 pub const OP_TEMPLATE: &str = concat!(
-    "concat(\"\\0\", self.id().short(12), \"\\0\", self.description(), \"\\0\", ",
-    "self.time().start().ago(), \"\\0\", if(current_operation, \"@\", \"\"))",
+    "concat(\"\\0\", self.id().short(12), \"\\0\", ",
+    "if(self.root(), \"root()\", self.description()), \"\\0\", ",
+    "if(self.root(), \"\", self.time().start().ago()), \"\\0\", ",
+    "if(current_operation, \"@\", \"\"))",
 );
 
 /// Multi-line header template for the revision buffer.

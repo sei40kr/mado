@@ -23,6 +23,14 @@ fn op_log_marks_the_current_operation() {
 }
 
 #[test]
+fn op_log_names_the_root_operation_without_a_time() {
+    let repo = Repo::init();
+    let root = ops(&repo).pop().unwrap();
+    assert_eq!(root.description, "root()");
+    assert_eq!(root.time, "");
+}
+
+#[test]
 fn op_show_describes_an_operation() {
     let repo = Repo::init().describe("first change");
     let current = ops(&repo).into_iter().find(|o| o.is_current).unwrap();
