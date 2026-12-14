@@ -2,6 +2,7 @@
 source: src/git/app/guard.rs
 expression: "format!(\"{top}\\n{}\", render_at(&mut app, 80, 23))"
 ---
+" ⚠ jj manages HEAD (at @- 8d7c6b5a). Operations that break jj are blocked.      "
 "────────────────────────────────────────────────────────────────────────────────"
 " Branch                                                 guard strict · C-g quit "
 " ✗ moves HEAD or edits refs jj owns · → does it instead, in jj (g t)            "
@@ -22,13 +23,12 @@ expression: "format!(\"{top}\\n{}\", render_at(&mut app, 80, 23))"
 "   c  new branch        ✗   → jj new + jj bookmark create                       "
 "   s  new spin-off      ✗   → jj new + jj bookmark create                       "
 "                                                                                "
-" Create                                                                         "
-" ↓ 8 more lines · ↑↓ scroll                                                     "
+" ↓ 9 more lines · ↑↓ scroll                                                     "
 " GIT BRANCH  2 of 10 actions available here                            C-g quit "
 
+" ⚠ jj manages HEAD (at @- 8d7c6b5a). Operations that break jj are blocked.      "
 "────────────────────────────────────────────────────────────────────────────────"
 " Branch                                                 guard strict · C-g quit "
-" Configure repository defaults                                                  "
 "   R  pull.rebase                     [true|false|default:false]                "
 "   P  remote.pushDefault              unset                                     "
 "                                                                                "

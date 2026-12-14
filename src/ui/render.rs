@@ -97,16 +97,17 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
     let bar = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
     let t = s.theme;
 
-    // The sheets, bottom first, each with whether it is dimmed; the buffer
-    // gets the rows above them, so point stays in view.
+    // The sheets, bottom first, each with whether it is dimmed. The buffer
+    // gets the rows above them, at least one, so the line at point stays in
+    // view; a sheet with too little room is cut or scrolls.
     let (sheets, dim_buffer) = overlay(&mut s, main);
-    let keep = if main.height >= 12 { 3 } else { 1 };
     let covered = sheets
         .iter()
         .map(|(sheet, _)| sheet.height())
         .sum::<u16>()
-        .min(main.height.saturating_sub(keep));
+        .min(main.height.saturating_sub(1));
     let buffer = Rect::new(main.x, main.y, main.width, main.height - covered);
+    let mut region = Rect::new(main.x, buffer.bottom(), main.width, covered);
 
     draw_pane(f, &mut s, buffer);
     draw_status_bar(f, &mut s, bar);
@@ -114,7 +115,6 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
     if dim_buffer {
         f.buffer_mut().set_style(buffer, dim);
     }
-    let mut region = main;
     for (sheet, dimmed) in sheets {
         let used = sheet::draw(f, t, region, sheet);
         if dimmed {
@@ -151,7 +151,12 @@ fn overlay<V, A>(s: &mut Screen<V, A>, main: Rect) -> (Vec<(Sheet, bool)>, bool)
         if input.mode == InputMode::Plain
             && let Some(menu) = s.behind
         {
-            sheets.push((menu_sheet(s, menu, main.width), true));
+            // Context only: keys go to the input, so it shows its top.
+            let above = Sheet {
+                scroll: None,
+                ..menu_sheet(s, menu, main.width)
+            };
+            sheets.push((above, true));
         }
         return (sheets, true);
     }
@@ -195,7 +200,7 @@ fn overlay<V, A>(s: &mut Screen<V, A>, main: Rect) -> (Vec<(Sheet, bool)>, bool)
         title: Line::from(Span::styled(format_keys(s.pending), Style::new().fg(t.key))),
         aside: Line::from(key_hint(t, "ESC", "cancel")),
         body,
-        scroll: 0,
+        scroll: None,
     };
     (vec![(sheet, false)], false)
 }
@@ -246,7 +251,7 @@ fn menu_sheet<V, A>(s: &Screen<V, A>, menu: &dyn OpenMenu<A>, width: u16) -> She
         title: Line::from(title),
         aside: Line::from(aside),
         body,
-        scroll: menu.scroll(),
+        scroll: Some(menu.scroll()),
     }
 }
 
@@ -297,7 +302,7 @@ fn search_sheet<V, A>(s: &mut Screen<V, A>, input: &InputState) -> Sheet {
         title,
         aside: Line::from(aside),
         body: Vec::new(),
-        scroll: 0,
+        scroll: None,
     }
 }
 

@@ -109,8 +109,9 @@ pub struct Sheet {
     /// The title row's right end: a count, the keys that close it.
     pub aside: Line<'static>,
     pub body: Vec<Line<'static>>,
-    /// Body lines scrolled past, when the body is taller than the room.
-    pub scroll: usize,
+    /// Body lines scrolled past when the body is taller than the room;
+    /// `None` for a sheet that does not scroll, which shows its top.
+    pub scroll: Option<usize>,
 }
 
 impl Sheet {
@@ -122,8 +123,8 @@ impl Sheet {
 
 /// Draw `sheet` at the bottom of `region`, as tall as it needs and the
 /// region allows, and return the rows it took. A body too tall for the
-/// region shows the part `scroll` reaches, over a line saying how to see
-/// the rest.
+/// region shows the part `scroll` reaches, over a line saying how much is
+/// cut and, when it scrolls, how to see the rest.
 pub fn draw(f: &mut Frame, t: &Theme, region: Rect, sheet: Sheet) -> Rect {
     if region.height < 2 {
         return Rect::new(region.x, region.y + region.height, region.width, 0);
@@ -132,13 +133,13 @@ pub fn draw(f: &mut Frame, t: &Theme, region: Rect, sheet: Sheet) -> Rect {
     let mut body: Vec<Line<'static>> = sheet.body.iter().map(sanitize_line).collect();
     if body.len() > room {
         let visible = room.saturating_sub(1);
-        let off = sheet.scroll.min(body.len() - visible);
+        let off = sheet.scroll.unwrap_or(0).min(body.len() - visible);
         let below = body.len() - off - visible;
         body = body.into_iter().skip(off).take(visible).collect();
-        let hint = if below > 0 {
-            format!("↓ {below} more lines · ↑↓ scroll")
-        } else {
-            "↑ scroll back".to_string()
+        let hint = match sheet.scroll {
+            None => format!("… {below} more lines"),
+            Some(_) if below > 0 => format!("↓ {below} more lines · ↑↓ scroll"),
+            Some(_) => "↑ scroll back".to_string(),
         };
         body.push(Line::from(Span::styled(hint, Style::new().dim())));
     }
@@ -345,7 +346,7 @@ pub fn input_sheet(
         title: crumbs(t, &title),
         aside,
         body,
-        scroll: 0,
+        scroll: None,
     }
 }
 

@@ -2,6 +2,7 @@
 source: src/git/app/guard.rs
 expression: render(&mut app)
 ---
+" ⚠ jj manages HEAD (at @- 8d7c6b5a). Operations that break jj are blocked.      "
 "────────────────────────────────────────────────────────────────────────────────"
 " Branch                                                 guard strict · C-g quit "
 " ✗ moves HEAD or edits refs jj owns · → does it instead, in jj (g t)            "
@@ -29,6 +30,5 @@ expression: render(&mut app)
 " Do                                                                             "
 "   C  configure...   ✓   git config only                                        "
 "   m  rename         ✗   → jj bookmark rename                                   "
-"   x  reset          ✗   → jj bookmark set -r <rev>                             "
-"   k  delete         ✗   → jj bookmark delete                                   "
+" ↓ 2 more lines · ↑↓ scroll                                                     "
 " GIT BRANCH  2 of 10 actions available here                            C-g quit "
