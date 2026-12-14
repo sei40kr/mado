@@ -1,5 +1,5 @@
-# The README's screenshots. Run demo/record.sh, not vhs directly: the tape
-# expects the repository and environment demo/setup.sh builds.
+# The README's screenshots, in VHS's tape language. Run demo/record.sh, not
+# vhs: it plays the tape in kitty, on the repository demo/setup.sh builds.
 
 Output target/demo/screens.gif
 

@@ -20,10 +20,16 @@ mkShell {
     # The integration tests run the real binaries.
     pkgs.git
     pkgs.jujutsu
-    # demo/record.sh records docs/demo.gif, in the fonts demo/demo.tape names.
-    pkgs.vhs
+    # demo/record.sh plays the tapes in kitty on an Xvfb, in the fonts they name.
     pkgs.jetbrains-mono
     pkgs.dejavu_fonts
+  ]
+  ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+    pkgs.python3
+    pkgs.kitty
+    pkgs.xvfb-run
+    pkgs.xwininfo
+    pkgs.ffmpeg-full
   ];
 
   env = {

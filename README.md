@@ -149,7 +149,7 @@ After a UI change, re-record `docs/demo.gif` and `docs/screens/`:
 nix develop -c demo/record.sh
 ```
 
-The script builds the release binary and rebuilds the demo repository in `target/demo` from scratch. Then it records [`demo/demo.tape`](demo/demo.tape) and [`demo/screens.tape`](demo/screens.tape) with [VHS](https://github.com/charmbracelet/vhs), each on a fresh copy. [`demo/setup.sh`](demo/setup.sh) fixes the names, dates, and jj seeds, and keeps your own git and jj config out, so every run produces a repository with the same ids. It prints the operation id, the commit ids, and an index hash, so you can compare two runs.
+The script builds the release binary and rebuilds the demo repository in `target/demo` from scratch. Then [`demo/tape.py`](demo/tape.py) plays [`demo/demo.tape`](demo/demo.tape) and [`demo/screens.tape`](demo/screens.tape), written in [VHS](https://github.com/charmbracelet/vhs)'s tape language, in kitty on an Xvfb, each on a fresh copy: kitty draws the log graph's images, which VHS's terminal does not. Recording needs Linux. [`demo/setup.sh`](demo/setup.sh) fixes the names, dates, and jj seeds, and keeps your own git and jj config out, so every run produces a repository with the same ids. It prints the operation id, the commit ids, and an index hash, so you can compare two runs.
 
 To look around the demo repository, run `nix develop -c demo/setup.sh bash`, then `cd ~/lumen`.
 

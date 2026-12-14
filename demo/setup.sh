@@ -4,7 +4,8 @@
 #
 #   demo/setup.sh                       # rebuild only
 #   demo/setup.sh bash                  # rebuild, then a shell to look around
-#   demo/setup.sh vhs demo/demo.tape    # record, as demo/record.sh does
+#   demo/setup.sh xvfb-run demo/tape.py demo/demo.tape
+#                                       # record, as demo/record.sh does
 #
 # The repository is ~/lumen in a throwaway HOME: a colocated jj repository
 # with a merge, a conflicted change, and changes in the working copy, part
@@ -20,7 +21,7 @@ if [[ ${MADO_DEMO:-} != 1 ]]; then
 	rm -rf "$demo"
 	mkdir -p "$demo/home"
 	# env -i drops the caller's GIT_*, JJ_*, EDITOR and the like. XDG_DATA_DIRS
-	# stays: vhs finds the dev shell's fonts through it. The JJ_* set here fix
+	# stays: kitty finds the dev shell's fonts through it. The JJ_* set here fix
 	# the ids of anything the jj that mado runs while recording writes.
 	exec env -i \
 		MADO_DEMO=1 \

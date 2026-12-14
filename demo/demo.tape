@@ -1,5 +1,5 @@
-# The README's demo. Run demo/record.sh, not vhs directly: the tape
-# expects the repository and environment demo/setup.sh builds.
+# The README's demo, in VHS's tape language. Run demo/record.sh, not
+# vhs: it plays the tape in kitty, on the repository demo/setup.sh builds.
 
 Output docs/demo.gif
 
@@ -50,10 +50,6 @@ Type "zm"
 Sleep 400ms
 Type "zm"
 Sleep 2.5s
-
-# The guard blocks a git commit and names the jj operation to use.
-Type "c"
-Sleep 3s
 
 Type "q"
 Sleep 1s
