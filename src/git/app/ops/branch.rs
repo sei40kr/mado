@@ -170,15 +170,16 @@ impl App {
             }
             BranchAction::CreateCheckout => self.create_branch(true),
             BranchAction::Create => self.create_branch(false),
-            BranchAction::Spinoff => {
-                self.input = Some(Input::plain("Spin off branch", |app, name| {
-                    app.spin_off(name, true);
-                }));
-            }
-            BranchAction::Spinout => {
-                self.input = Some(Input::plain("Spin out branch", |app, name| {
-                    app.spin_off(name, false);
-                }));
+            BranchAction::Spinoff | BranchAction::Spinout => {
+                let checkout = action == BranchAction::Spinoff;
+                let prompt = if checkout {
+                    "Spin off branch"
+                } else {
+                    "Spin out branch"
+                };
+                let input = Input::plain(prompt, move |app, name| app.spin_off(name, checkout));
+                let check = self.new_branch_check(|name| format!("{name} is free"));
+                self.input = Some(input.check(check));
             }
             BranchAction::Configure => self.configure_branch(),
             BranchAction::Rename => {
@@ -261,7 +262,6 @@ impl App {
     /// Name a branch starting at `start`: the name is judged as it is
     /// typed, and a bad or taken one keeps RET from creating it.
     fn name_branch(&mut self, start: Rev, checkout: bool) {
-        let taken = self.git.list(List::LocalBranches);
         let crumbs = ["Branch", "new branch", &format!("from {start}"), "name"].map(String::from);
         let at = match self.git.rev_parse(&RevQuery::Short(start.clone())) {
             Some(short) if short != start.as_str() => format!("{start} {short}"),
@@ -289,20 +289,32 @@ impl App {
             input
                 .crumbs(crumbs)
                 .placeholder("feat/search-ui")
-                .check(move |text| {
-                    if text.trim().is_empty() {
-                        return None;
-                    }
-                    Some(match op::branch_name(text) {
-                        Err(e) => Err(e.to_string()),
-                        Ok(name) if taken.iter().any(|b| b == name.as_str()) => {
-                            Err(format!("{name} already exists"))
-                        }
-                        Ok(name) => Ok(format!("{name} is free · starts at {at}")),
-                    })
-                })
+                .check(
+                    self.new_branch_check(move |name| format!("{name} is free · starts at {at}")),
+                )
                 .preview(move |text| Some(git.command_line(&preview(op::branch_name(text).ok()?)))),
         );
+    }
+
+    /// Judge a new branch's name as it is typed: refused where git would
+    /// refuse it or a local branch has it; `free` notes what a good one does.
+    fn new_branch_check(
+        &self,
+        free: impl Fn(&Name) -> String + 'static,
+    ) -> impl Fn(&str) -> Option<Result<String, String>> + 'static {
+        let taken = self.git.list(List::LocalBranches);
+        move |text| {
+            if text.trim().is_empty() {
+                return None;
+            }
+            Some(match op::branch_name(text) {
+                Err(e) => Err(e.to_string()),
+                Ok(name) if taken.iter().any(|b| b == name.as_str()) => {
+                    Err(format!("{name} already exists"))
+                }
+                Ok(name) => Ok(free(&name)),
+            })
+        }
     }
 
     fn reset_branch(&mut self, branch: Name, to: Rev) {
@@ -335,7 +347,7 @@ impl App {
     /// the old branch resets hard, which would lose a dirty worktree's
     /// changes, so a dirty one checks out the new branch instead.
     fn spin_off(&mut self, name: String, mut checkout: bool) {
-        let Some(name) = self.accept(Name::parse(&name)) else {
+        let Some(name) = self.accept(op::branch_name(&name)) else {
             return;
         };
         let dirty = self.snapshot.as_ref().is_none_or(|s| {
@@ -512,6 +524,31 @@ mod tests {
             } else {
                 assert!(app.input.is_some(), "RET is refused for {typed}");
                 assert!(fake.ops().is_empty(), "{typed}");
+            }
+        }
+    }
+
+    #[test]
+    fn spin_off_and_spin_out_judge_the_name_as_new_branch_does() {
+        let enter = || KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        for menu_keys in ["bs", "bS"] {
+            for (typed, verdict) in [
+                ("main", Err("main already exists")),
+                ("a..b", Err("a branch name cannot contain '..'")),
+                ("wip", Ok("wip is free")),
+            ] {
+                let (mut app, fake, _rx) = ahead_of_upstream();
+                fake.set_list(List::LocalBranches, &["main"]);
+                keys(&mut app, menu_keys);
+                keys(&mut app, typed);
+                let state = &app.input.as_ref().unwrap().state;
+                let verdict = verdict.map(String::from).map_err(String::from);
+                assert_eq!(state.check, Some(verdict.clone()), "{menu_keys} {typed}");
+                if verdict.is_err() {
+                    app.on_key(enter());
+                    assert!(app.input.is_some(), "RET is refused for {typed}");
+                    assert!(fake.ops().is_empty(), "{menu_keys} {typed}");
+                }
             }
         }
     }
