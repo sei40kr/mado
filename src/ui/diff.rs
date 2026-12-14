@@ -66,6 +66,7 @@ pub fn hunk_header(t: &Theme, header: &str) -> Line<'static> {
         Span::styled(range.to_string(), style),
         Span::styled(context.to_string(), style.bold()),
     ])
+    .style(Style::new().bg(t.hunk_header_bg))
 }
 
 /// One line per hunk line, in order (staging a line maps the body index
@@ -140,7 +141,7 @@ pub fn hunk_lines(
                 bg(Style::new()),
                 word_bg,
             ));
-            Line::from(spans)
+            Line::from(spans).style(bg(Style::new()))
         })
         .collect()
 }

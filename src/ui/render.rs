@@ -432,11 +432,14 @@ fn draw_pane<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
                 Some(m) => with_margin(&sanitized, &sanitize_line(m), width),
                 None => sanitized,
             };
-            // A line ending in a background extends it to the edge, like
-            // Emacs's `:extend t`.
-            let fill = fl
-                .fill_bg
-                .or_else(|| content.spans.last().and_then(|s| s.style.bg));
+            // A line styled as a whole (a diff line, a band) extends its
+            // background to the edge, like Emacs's `:extend t`; a span's own
+            // background, such as a chip's, stays its own.
+            let style = fl.line.style;
+            for span in &mut content.spans {
+                span.style = style.patch(span.style);
+            }
+            let fill = fl.fill_bg.or(style.bg);
             if let Some(bg) = fill {
                 content = fill_background(content, bg, width);
             }
@@ -1079,6 +1082,34 @@ mod tests {
                 .draw(|f| draw(f, f.area(), s.take().unwrap()))
                 .unwrap();
             terminal.backend().clone()
+        }
+
+        #[test]
+        fn only_a_line_styled_as_a_whole_carries_its_background_to_the_edge() {
+            use ratatui::style::Style;
+            use ratatui::text::Span;
+            // The preset's roles differ from each other; the default's do not.
+            let t = Theme::preset("tokyo-night").unwrap();
+            let mut root = Section::root();
+            let chip = Line::from(vec![
+                Span::raw("Changes "),
+                Span::styled(" 4 ", Style::new().bg(t.badge_bg)),
+            ]);
+            let band = Line::from("band").style(Style::new().bg(t.band_bg).fg(t.warning));
+            // Point sits on the first line, away from the two under test.
+            for (key, line) in [("top", Line::from("top")), ("chip", chip), ("band", band)] {
+                root.children.push(Section::new(0, key, (), line));
+            }
+            root.compact = true;
+            let mut pane = Pane::new(root);
+            let buf = render(40, 6, screen(&t, Some(&mut pane)));
+            let cell = |x, y| buf.buffer()[(x, y)].clone();
+            // The chip keeps to its own three columns.
+            assert_eq!(cell(10, 1).bg, t.badge_bg);
+            assert_ne!(cell(30, 1).bg, t.badge_bg);
+            // The band's style reaches its text and the right edge.
+            assert_eq!(cell(1, 2).fg, t.warning);
+            assert_eq!(cell(39, 2).bg, t.band_bg);
         }
 
         fn screen<'a>(t: &'a Theme, pane: Option<&'a mut Pane<()>>) -> Screen<'a, (), ()> {

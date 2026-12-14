@@ -58,8 +58,6 @@ fn group(t: &Theme, group: Group, title: &str, count: Option<usize>, crumb: &str
     if let Some(n) = count {
         spans.push(Span::raw(" "));
         spans.push(count_chip(t, n));
-        // A line ending on a background would carry it to the edge.
-        spans.push(Span::raw(" "));
     }
     let mut g = Section::new(
         0,
@@ -456,16 +454,12 @@ fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) -> Sec
     sec
 }
 
-/// `line` after `n` spaces on its first span's background, so a coloured
-/// diff line stays one band.
+/// `line` after `n` spaces, keeping the line's own style so a coloured diff
+/// line stays one band.
 fn indented(line: Line<'static>, n: usize) -> Line<'static> {
-    let style = match line.spans.first().and_then(|s| s.style.bg) {
-        Some(bg) => Style::new().bg(bg),
-        None => Style::new(),
-    };
-    let mut spans = vec![Span::styled(" ".repeat(n), style)];
+    let mut spans = vec![Span::raw(" ".repeat(n))];
     spans.extend(line.spans);
-    Line::from(spans)
+    Line::from(spans).style(line.style)
 }
 
 /// Revision buffer (RET on a commit or stash): commit header text followed
