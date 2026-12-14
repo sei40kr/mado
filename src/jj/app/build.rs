@@ -13,7 +13,7 @@ use crate::jj::Outcome;
 use crate::jj::app::section::{Group, Section, SectionValue};
 use crate::jj::op::{BookmarkRef, CommitId, LogQuery, LogScope, OperationId, Revset};
 use crate::jj::types::{
-    DiffArea, FileDiff, LogRow, OpEntry, OpLogRow, OpSummary, RevEntry, StatusSnapshot,
+    DiffArea, FileDiff, LogRow, OpEntry, OpLogRow, OpSummary, RevEntry, StatusSnapshot, undo_target,
 };
 use crate::theme::Theme;
 use crate::ui::diff;
@@ -799,14 +799,11 @@ pub fn build_op_log(
         })
         .max()
         .unwrap_or(0);
-    let mut after_current = false;
+    let returns_to = undo_target(rows);
     for row in rows {
         match row {
             OpLogRow::Op(op) => {
-                // shortcut: `undo` right after an undo goes further back than
-                // the next row; read the undo chain if that case matters.
-                let returns_here = std::mem::replace(&mut after_current, op.is_current);
-                let chip = undo_key.filter(|_| returns_here);
+                let chip = undo_key.filter(|_| returns_to == Some(&op.id));
                 let mut sec = Section::new(
                     0,
                     &format!("op:{}", op.id),

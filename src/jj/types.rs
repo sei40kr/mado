@@ -146,6 +146,36 @@ pub enum OpLogRow {
     Graph(String),
 }
 
+/// How `jj undo` describes the operation it creates, before the full id of
+/// the operation it restored.
+const UNDO_PREFIX: &str = "undo: restore to operation ";
+
+/// The operation `jj undo` would restore, as jj 0.48 picks it: the parent of
+/// the current operation or, when that is an undo, of the operation it
+/// restored; a parent that is an undo stands for the operation it restored.
+/// `None` at the root, or when the operation it needs is not in `rows`.
+pub fn undo_target(rows: &[OpLogRow]) -> Option<&OperationId> {
+    let ops: Vec<&OpEntry> = rows
+        .iter()
+        .filter_map(|r| match r {
+            OpLogRow::Op(op) => Some(op),
+            OpLogRow::Graph(_) => None,
+        })
+        .collect();
+    let restored = |i: usize| match ops[i].description.strip_prefix(UNDO_PREFIX) {
+        Some(hex) => ops.iter().position(|op| hex.starts_with(op.id.as_str())),
+        None => Some(i),
+    };
+    let undone = restored(ops.iter().position(|op| op.is_current)?)?;
+    // shortcut: the next row stands for the parent, which holds while the log
+    // is linear; read parent ids if concurrent operations need it.
+    let parent = undone + 1;
+    if parent == ops.len() {
+        return None;
+    }
+    Some(&ops[restored(parent)?].id)
+}
+
 /// What a revision buffer shows: jj's header text and the parsed diff.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RevisionView {
@@ -206,4 +236,53 @@ pub fn rev_candidates(snapshot: Option<&StatusSnapshot>) -> Vec<Revset> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Op log rows, newest first, current marked `*`; ids are the first
+    /// four hex digits, undo targets spelled out to 128.
+    fn rows(ops: &[&str]) -> Vec<OpLogRow> {
+        ops.iter()
+            .map(|op| {
+                let (id, description) = op.split_once(' ').unwrap();
+                let description = match description.strip_prefix("undo ") {
+                    Some(to) => format!("{UNDO_PREFIX}{}", to.repeat(32)),
+                    None => description.to_string(),
+                };
+                OpLogRow::Op(OpEntry {
+                    graph: String::new(),
+                    id: OperationId::parse(id.trim_end_matches('*')).unwrap(),
+                    description,
+                    time: String::new(),
+                    is_current: id.ends_with('*'),
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn undo_follows_jjs_undo_stack() {
+        let target = |ops: &[&str]| undo_target(&rows(ops)).map(|id| id.to_string());
+        let log = [
+            "79a6 commit",
+            "ae2a snapshot",
+            "fcca commit",
+            "671f snapshot",
+        ];
+        // A plain operation: its parent.
+        let plain = [&["79a6* commit"][..], &log[1..]].concat();
+        assert_eq!(target(&plain).as_deref(), Some("ae2a"));
+        // An undo: the parent of what it restored.
+        let undone = [&["9edc* undo ae2a"][..], &log].concat();
+        assert_eq!(target(&undone).as_deref(), Some("fcca"));
+        // A parent that is an undo: what it restored.
+        let after = [&["feef* describe", "7c7d undo fcca"][..], &log].concat();
+        assert_eq!(target(&after).as_deref(), Some("fcca"));
+        // The root, or an undo of something not loaded: none.
+        assert_eq!(target(&["0000* root()"]), None);
+        assert_eq!(target(&["9edc* undo beef", "79a6 commit"]), None);
+    }
 }
