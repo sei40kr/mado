@@ -626,7 +626,11 @@ fn shell_quote(s: &str) -> String {
 
 fn log_args(query: &LogQuery) -> Vec<String> {
     let o = &query.options;
-    let mut step = Step::new(["log", "--decorate=full", LOG_FORMAT, "-n"])
+    let reflog = matches!(query.revs, LogRevs::Reflog(_));
+    let mut step = Step::new(["log", "--decorate=full", LOG_FORMAT])
+        // The graph's lanes need every child listed above its parents.
+        .flag(!reflog, "--date-order")
+        .arg("-n")
         .arg(o.limit().to_string())
         .opt("--author=", o.author.as_ref())
         .opt("--grep=", o.grep.as_ref())

@@ -2,4 +2,4 @@
 source: src/git/cli.rs
 expression: display_cmd(&log_args(&query))
 ---
-git log --decorate=full --format=%h%x1f%D%x1f%s%x1f%an%x1f%ar%x1f%p -n 20 '--author=A U Thor <a@example.com>' '-Gfn main' HEAD origin/main --
+git log --decorate=full --format=%h%x1f%D%x1f%s%x1f%an%x1f%ar%x1f%p --date-order -n 20 '--author=A U Thor <a@example.com>' '-Gfn main' HEAD origin/main --

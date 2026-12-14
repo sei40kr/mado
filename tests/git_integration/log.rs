@@ -71,6 +71,46 @@ fn entries_carry_their_parents() {
 }
 
 #[test]
+fn no_commit_is_listed_before_its_children() {
+    // Every commit at one timestamp: git's default order then lists the
+    // topic tip, reached straight from its ref, above the merge that is its
+    // child, and the graph's lanes cannot be drawn.
+    let repo = Repo::init();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo.url())
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    let commit = |msg: &str| git(&["commit", "-q", "--allow-empty", "-m", msg]);
+    commit("base");
+    git(&["checkout", "-q", "-b", "topic"]);
+    commit("topic change");
+    git(&["checkout", "-q", "main"]);
+    commit("main change");
+    git(&["merge", "-q", "--no-ff", "-m", "merge topic", "topic"]);
+    commit("after");
+
+    let entries = log(&repo, LogRevs::All, LogOptions::default());
+
+    for (i, entry) in entries.iter().enumerate() {
+        let above: Vec<&str> = entries[..i].iter().map(|e| e.hash.as_str()).collect();
+        for parent in &entry.parents {
+            assert!(
+                !above.contains(&parent.as_str()),
+                "{parent} is listed above its child {}: {:?}",
+                entry.hash,
+                subjects(&entries)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_range_reads_only_its_commits() {
     let repo = forked();
 
