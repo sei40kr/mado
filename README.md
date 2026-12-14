@@ -60,6 +60,10 @@ In a colocated repository jj owns HEAD and the refs, so the git backend runs beh
 
 `mado guard` prints the full list. [ADR 0002](docs/adr/0002-guard-git-operations-in-colocated-repos.md) explains the choices. You can loosen the guard under `[git.colocated]` in the config file.
 
+### The log graph
+
+In kitty and other terminals that speak the kitty graphics protocol, the log draws its graph as images. Lanes are smooth lines, and no rows of graph alone sit between commits. In the jj log the working copy is a ring, a conflict a dot in the conflict color, an immutable revision a diamond, and elided revisions a dashed lane. mado asks the terminal at startup. Where it gets no answer, as inside tmux, the graph is drawn in text.
+
 ## Keys
 
 Each backend keeps the keymap of its predecessor: the git backend uses rugit's keys and the jj backend uses rujutsu's. The same key can mean different things. For example, `s` stages in git and opens the squash transient in jj.

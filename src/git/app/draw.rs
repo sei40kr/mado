@@ -428,6 +428,55 @@ mod tests {
     }
 
     #[test]
+    fn log_with_the_image_graph() {
+        use crate::git::types::{CommitDetails, FileStat};
+        use crate::ui::graph_image;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut app, fake, rx) = app();
+        app.theme.graph_image = true;
+        fake.set_snapshot(canvas_snapshot());
+        canvas_status(&mut app, &rx);
+        fake.set_log(canvas_log());
+        fake.set_details(CommitDetails {
+            author: "ada <ada@example.com>".into(),
+            date: "2026-12-11 14:02 +0900".into(),
+            files: vec![FileStat {
+                path: "src/ui/input.rs".into(),
+                added: 48,
+                removed: 12,
+            }],
+        });
+        crate::git::app::tests::keys(&mut app, "ll");
+        let ev = recv(&rx);
+        app.update(ev);
+        goto(&mut app, "4e5d6f7");
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let ev = recv(&rx);
+        app.update(ev);
+
+        let backend = render_at(&mut app, 110, 18);
+        insta::assert_snapshot!(graph_image::screen(backend.buffer()));
+        // The section gutter stays blank beside an image graph: the marker
+        // shows the commit.
+        let buf = backend.buffer();
+        let gutter = app.theme.glyphs.gutter.to_string();
+        assert!((0..buf.area.height).all(|y| buf[(0, y)].symbol() != gutter));
+        // The cursor bar paints the commit's text, never its graph, the
+        // blank and marker after it or the gutter left of it.
+        let row = |y| (0..9).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        let y = (0..buf.area.height)
+            .find(|&y| row(y).ends_with(" 4"))
+            .expect("the commit at point");
+        assert!(buf[(1, y)].symbol().starts_with(graph_image::PLACEHOLDER));
+        assert_eq!(buf[(5, y)].symbol(), " ");
+        assert_eq!(buf[(6, y)].symbol(), app.theme.glyphs.gutter.to_string());
+        for x in [0, 1, 5, 6] {
+            assert_eq!(buf[(x, y)].bg, ratatui::style::Color::Reset, "column {x}");
+        }
+        assert_eq!(buf[(8, y)].bg, app.theme.cursor_bg);
+    }
+
+    #[test]
     fn search_as_the_canvas_draws_it() {
         let (mut app, fake, rx) = app();
         fake.set_snapshot(canvas_snapshot());

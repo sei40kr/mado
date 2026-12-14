@@ -333,8 +333,12 @@ pub(crate) mod tests {
     /// The status buffer of `snapshot`, in the tokyo-night theme, with the
     /// fake under it and the channel its workers report on.
     pub(crate) fn status_parts(snapshot: StatusSnapshot) -> Parts {
+        status_parts_in(Theme::preset("tokyo-night").unwrap(), snapshot)
+    }
+
+    fn status_parts_in(theme: Theme, snapshot: StatusSnapshot) -> Parts {
         let (mut app, fake, rx) = app();
-        app.theme = Theme::preset("tokyo-night").unwrap();
+        app.theme = theme;
         app.refresh();
         // The fake's own (empty) snapshot read; replace it with ours.
         let AppEvent::Jj(super::super::Event::SnapshotReady { generation, .. }) =
@@ -374,6 +378,15 @@ pub(crate) mod tests {
     #[test]
     fn status_buffer() {
         insta::assert_snapshot!(render_at(&mut canvas_app(), 120, 32));
+    }
+
+    #[test]
+    fn status_buffer_with_the_image_graph() {
+        let mut theme = Theme::preset("tokyo-night").unwrap();
+        theme.graph_image = true;
+        let (mut app, _, _) = status_parts_in(theme, canvas_snapshot());
+        let backend = render_at(&mut app, 120, 24);
+        insta::assert_snapshot!(crate::ui::graph_image::screen(backend.buffer()));
     }
 
     #[test]

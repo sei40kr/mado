@@ -14,6 +14,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::Theme;
 use crate::ui::command::Command;
+use crate::ui::graph_image::PLACEHOLDER;
 use crate::ui::input::{InputMode, InputState};
 use crate::ui::keymap::{KeyPress, Keymap, format_keys};
 use crate::ui::pane::Pane;
@@ -443,7 +444,14 @@ fn draw_pane<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
             if let Some(bg) = fill {
                 content = fill_background(content, bg, width);
             }
-            let gutter = if in_section_at_point(pane, i) {
+            // A line with an image graph has its own marker for the commit,
+            // so the section gutter stays blank beside it.
+            let graph = fl
+                .line
+                .spans
+                .iter()
+                .any(|s| s.content.starts_with(PLACEHOLDER));
+            let gutter = if in_section_at_point(pane, i) && !graph {
                 Span::styled(g.gutter.to_string(), Style::new().fg(t.gutter_section))
             } else {
                 Span::raw(" ")
@@ -698,12 +706,26 @@ fn segment(s: String, base: Style, matched: bool, hl: Style) -> Span<'static> {
 }
 
 /// Apply a background highlight, extended to `width` columns, while keeping
-/// per-span foregrounds.
+/// per-span foregrounds. An image graph, the marker span after it and
+/// everything left of it (the gutter, an indent) keep theirs: only the text
+/// after the graph is painted.
 fn highlight(line: &Line<'static>, hl: Style, width: u16) -> Line<'static> {
+    let graph_end = line
+        .spans
+        .iter()
+        .rposition(|s| s.content.starts_with(PLACEHOLDER))
+        .map_or(0, |i| i + 2);
     let mut spans: Vec<Span> = line
         .spans
         .iter()
-        .map(|s| Span::styled(s.content.clone(), s.style.patch(hl)))
+        .enumerate()
+        .map(|(i, s)| {
+            if i < graph_end {
+                s.clone()
+            } else {
+                Span::styled(s.content.clone(), s.style.patch(hl))
+            }
+        })
         .collect();
     let pad = (width as usize).saturating_sub(line.width()).max(1);
     spans.push(Span::styled(spaces(pad), hl));

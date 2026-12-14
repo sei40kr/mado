@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod cli;
+pub mod graph;
 pub mod op;
 pub mod parse;
 pub mod types;

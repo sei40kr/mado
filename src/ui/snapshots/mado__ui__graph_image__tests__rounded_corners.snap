@@ -1,0 +1,65 @@
+---
+source: src/ui/graph_image.rs
+expression: "ascii(&merge_log(look), CELL)"
+---
+                                
+                                
+                                
+                                
+                                
+       bbbb                     
+      bBBBBb                    
+     bBBBBBBb                   
+     bBBBBBBBRRRRRRrrrr         
+     bBBBBBBBRRRRRRRRRrr        
+     bBBBBBBb      rrrRRr       
+      bBBBBb          rRrr      
+       bBBb            rRr      
+        BB             rRr      
+        BB             rRr      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB             rRRr     
+        BB            rRRRRr    
+        BB           rRRRRRRr   
+        BB           rRRRRRRr   
+        BB           rRRRRRRr   
+        BB           rRRRRRRr   
+        BB            rRRRRr    
+        BB             rRRr     
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB              RR      
+        BB             rRr      
+        BB             rRr      
+       bBBb            rRr      
+      bBBBBb          rRrr      
+     bBBBBBBb      rrrRRr       
+     bBBBBBBBRRRRRRRRRrr        
+     bBBBBBBBRRRRRRrrrr         
+     bBBBBBBb                   
+      bBBBBb                    
+       bbbb

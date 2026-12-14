@@ -1,7 +1,9 @@
 use mado::git::guard;
 use mado::{cli, config, detect, doctor, event, git, jj};
 
-use std::io::stdout;
+mod kitty;
+
+use std::io::{Write, stdout};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -94,7 +96,7 @@ fn main() -> Result<()> {
     };
     warnings.extend(version_warnings(Some(&repo), &jj, &git));
 
-    let theme = config::theme(&cfg, &mut warnings);
+    let mut theme = config::theme(&cfg, &mut warnings);
     let git_keys = config::git_keymaps(&cfg, &mut warnings);
     let jj_keys = config::jj_keymaps(&cfg, &mut warnings);
     let log_revset = cfg
@@ -107,6 +109,11 @@ fn main() -> Result<()> {
                 None
             }
         });
+
+    // The terminal answers the query as input, so ask before the input
+    // thread starts reading.
+    let mut images = kitty::detect().map(kitty::Transmitter::new);
+    theme.graph_image = images.is_some();
 
     let (tx, rx) = crossbeam_channel::unbounded::<AppEvent>();
     let input_paused = Arc::new(AtomicBool::new(false));
@@ -140,8 +147,17 @@ fn main() -> Result<()> {
     stdout().execute(EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
 
-    let result = run(&mut terminal, &mut session, &rx, &input_paused);
+    let result = run(
+        &mut terminal,
+        &mut session,
+        &rx,
+        &input_paused,
+        images.as_mut(),
+    );
 
+    if let Some(images) = &mut images {
+        stdout().write_all(&images.clear())?;
+    }
     disable_raw_mode()?;
     stdout().execute(LeaveAlternateScreen)?;
     result
@@ -152,9 +168,19 @@ fn run(
     session: &mut Session,
     rx: &crossbeam_channel::Receiver<AppEvent>,
     input_paused: &Arc<AtomicBool>,
+    mut images: Option<&mut kitty::Transmitter>,
 ) -> Result<()> {
     loop {
-        terminal.draw(|f| session.draw(f))?;
+        let frame = terminal.draw(|f| session.draw(f))?;
+        if let Some(images) = images.as_deref_mut() {
+            let mut escapes = kitty::cell_size().map_or_else(Vec::new, |c| images.resize(c));
+            escapes.extend(images.frame(frame.buffer));
+            if !escapes.is_empty() {
+                let out = terminal.backend_mut();
+                out.write_all(&escapes)?;
+                out.flush()?;
+            }
+        }
 
         // Wait for an event; while something animates, only until its next
         // frame.
@@ -181,6 +207,11 @@ fn run(
             session.set_message(format!("copy failed: {e}"));
         }
         if session.wants_terminal() {
+            // Leaving the alternate screen may drop its images; send them
+            // again after.
+            if let Some(images) = images.as_deref_mut() {
+                terminal.backend_mut().write_all(&images.clear())?;
+            }
             run_editor(terminal, session, input_paused)?;
         }
         if session.should_quit() {

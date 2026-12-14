@@ -98,3 +98,75 @@ fn description_body_follows_its_revision() {
     let body: Vec<&str> = revs[0].body.iter().map(|(_, l)| l.as_str()).collect();
     assert_eq!(body, ["", "body line"]);
 }
+
+#[test]
+fn the_graph_traces_to_each_revisions_parents() {
+    let repo = Repo::init()
+        .jj(&["config", "set", "--repo", "ui.graph.style", "curved"])
+        .describe("root1")
+        .new_change("a1")
+        .new_change("a2")
+        .new_change("a3")
+        .new_change_on("description(substring:a1)", "side1")
+        .new_change("side2")
+        .jj(&[
+            "new",
+            "description(substring:a3)",
+            "description(substring:side2)",
+            "-m",
+            "merge",
+        ])
+        .new_change("top")
+        .new_change_on("description(substring:a2)", "other")
+        .new_change_on("description(substring:root1)", "third")
+        .jj(&[
+            "new",
+            "description(substring:other)",
+            "description(substring:third)",
+            "description(substring:top)",
+            "-m",
+            "octo",
+        ]);
+
+    let rows = repo
+        .cli()
+        .log(&LogQuery {
+            scope: LogScope::Revset(rev(
+                "all() ~ description(substring:a2) ~ description(substring:side1)",
+            )),
+            limit: None,
+        })
+        .unwrap();
+
+    let revs = revs(&rows);
+    let edges = mado::jj::graph::edges(&rows).expect("a curved graph");
+    let parents: Vec<String> = revs
+        .iter()
+        .zip(&edges)
+        .map(|(e, edges)| {
+            let to: Vec<String> = edges
+                .iter()
+                .map(|p| {
+                    let dash = if p.dashed { "~" } else { "" };
+                    format!("{dash}{}", revs[p.to].subject)
+                })
+                .collect();
+            format!("{}: {}", e.subject, to.join(" "))
+        })
+        .collect();
+    assert_eq!(
+        parents,
+        [
+            "octo: other third top",
+            "top: merge",
+            "merge: a3 side2",
+            "side2: ~a1",
+            "a3: ~a1",
+            "third: root1",
+            "other: ~a1",
+            "a1: root1",
+            "root1: ",
+            ": ",
+        ]
+    );
+}

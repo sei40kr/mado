@@ -110,5 +110,6 @@ pub(super) fn build() -> Theme {
         transient_argument: dark_green,
         help_border: dark_cyan,
         glyphs: Glyphs::UNICODE,
+        graph_image: false,
     }
 }

@@ -1,0 +1,124 @@
+---
+source: src/ui/graph_image.rs
+expression: "ascii(&drawings, EVEN_CELL)"
+---
+                                
+                                
+            gggggggg            
+          ggGGGGGGGGgg          
+        ggGGGGGGGGGGGGgg        
+       gGGGGGGGGGGGGGGGGg       
+      gGGGGGGggggggGGGGGGg      
+     gGGGGGgg      ggGGGGGg     
+    gGGGGgg          ggGGGGg    
+    gGGGgg            ggGGGg    
+   gGGGGg     gggg     gGGGGg   
+   gGGGg    ggGGGGgg    gGGGg   
+  gGGGGg   ggGGGGGGgg   gGGGGg  
+  gGGGg    gGGGGGGGGg    gGGGg  
+  gGGGg   gGGGGGGGGGGg   gGGGg  
+  gGGGg   gGGGGGGGGGGg   gGGGg  
+  gGGGg   gGGGGGGGGGGg   gGGGg  
+  gGGGg   gGGGGGGGGGGg   gGGGg  
+  gGGGg    gGGGGGGGGg    gGGGg  
+  gGGGGg   ggGGGGGGgg   gGGGGg  
+   gGGGg    ggGGGGgg    gGGGg   
+   gGGGGg     gggg     gGGGGg   
+    gGGGgg            ggGGGg    
+    gGGGGgg          ggGGGGg    
+     gGGGGGgg      ggGGGGGg     
+      gGGGGGGggggggGGGGGGg      
+       gGGGGGGGGGGGGGGGGg       
+        ggGGGGGGGGGGGGgg        
+          ggGGGGGGGGgg          
+            ggBBBBgg            
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+            rrRRRRrr            
+          rrRRRRRRRRrr          
+         rrRRRRRRRRRRrr         
+         rRRRRRRRRRRRRr         
+        rRRRRRRRRRRRRRRr        
+        rRRRRRRRRRRRRRRr        
+       rRRRRRRRRRRRRRRRRr       
+       rRRRRRRRRRRRRRRRRr       
+       rRRRRRRRRRRRRRRRRr       
+       rRRRRRRRRRRRRRRRRr       
+        rRRRRRRRRRRRRRRr        
+        rRRRRRRRRRRRRRRr        
+         rRRRRRRRRRRRRr         
+         rrRRRRRRRRRRrr         
+          rrRRRRRRRRrr          
+            rrRRRRrr            
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+             bBBBBb             
+            bbBBBBbb            
+           bbBBBBBBbb           
+          bbBBBBBBBBbb          
+         bbBBBBBBBBBBbb         
+        bbBBBBBBBBBBBBbb        
+       bbBBBBBBBBBBBBBBbb       
+       bbBBBBBBBBBBBBBBbb       
+        bbBBBBBBBBBBBBbb        
+         bbBBBBBBBBBBbb         
+          bbBBBBBBBBbb          
+           bbBBBBBBbb           
+            bbBBBBbb            
+             bBBBBb             
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+              BBBB              
+            bbBBBBbb            
+          bbBBBBBBBBbb          
+          bBBBBBBBBBBb          
+         bBBBBBBBBBBBBb         
+         bBBBBBBBBBBBBb         
+        bBBBBBBBBBBBBBBb        
+        bBBBBBBBBBBBBBBb        
+        bBBBBBBBBBBBBBBb        
+        bBBBBBBBBBBBBBBb        
+         bBBBBBBBBBBBBb         
+         bBBBBBBBBBBBBb         
+          bBBBBBBBBBBb          
+          bbBBBBBBBBbb          
+            bbBBBBbb            
+              bbbb

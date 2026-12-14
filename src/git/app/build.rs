@@ -1,6 +1,7 @@
 //! Builders that turn git snapshots into styled section trees. Colors come
 //! exclusively from `Theme` so the scheme is configurable.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -8,7 +9,6 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use super::LogState;
-use super::graph;
 use super::section::{Group, Section, SectionValue};
 use crate::git::Outcome;
 use crate::git::guard::{JjState, Level};
@@ -16,8 +16,10 @@ use crate::git::todo::{TodoAction, TodoEntry};
 use crate::git::types::{
     CommitDetails, DiffArea, FileDiff, LogEntry, RefEntry, RefKind, StatusSnapshot,
 };
-use crate::theme::Theme;
+use crate::theme::{self, Theme};
 use crate::ui::diff::{self, hunk_header, hunk_lines, path_spans};
+use crate::ui::graph::{self, Edge};
+use crate::ui::graph_image::{self, Drawing, Node};
 use crate::ui::input::Candidate;
 
 fn heading_style() -> Style {
@@ -478,7 +480,9 @@ pub fn build_revision(t: &Theme, header: &str, files: &[FileDiff]) -> Section {
 /// one `Commit` section per commit (RET visits it): its graph lanes, hash,
 /// ref chips and subject, author and age in the margin. A commit whose
 /// details have been read expands (TAB) to its author, date and changed
-/// files; a merge's lanes joining run on below it, folded or not.
+/// files; a merge's lanes joining run on below it, folded or not. Where
+/// the theme draws the graph as images, each commit's row is one picture
+/// that joins and forks its lanes itself.
 pub fn build_log(t: &Theme, title: &str, log: &LogState) -> Section {
     let mut root = Section::root();
     // Commits are top-level sections; render them as one tight list rather
@@ -503,11 +507,8 @@ pub fn build_log(t: &Theme, title: &str, log: &LogState) -> Section {
         )));
         return root;
     }
-    let rows = graph::layout(
-        log.entries
-            .iter()
-            .map(|e| (e.hash.as_str(), e.parents.as_slice())),
-    );
+    let geometry = graph::layout(&parent_edges(&log.entries));
+    let rows: Vec<graph::TextRow> = geometry.iter().map(graph::Row::text).collect();
     let width = rows
         .iter()
         .flat_map(|r| {
@@ -519,6 +520,8 @@ pub fn build_log(t: &Theme, title: &str, log: &LogState) -> Section {
         })
         .max()
         .unwrap_or(0);
+    let image = t.graph_image && graph_image::fits(width);
+    let lane_rgb = |i| theme::to_rgb(t.graph_lane(i));
     let ages: Vec<String> = log.entries.iter().map(|e| short_age(&e.date)).collect();
     // The margin is a fixed two-column block (author left-aligned, age
     // right-aligned) sized to the widest of each, so every row's columns
@@ -526,7 +529,24 @@ pub fn build_log(t: &Theme, title: &str, log: &LogState) -> Section {
     let author_col = log.entries.iter().map(|e| e.author.width()).max();
     let date_col = ages.iter().map(|a| a.width()).max();
     for (i, (e, row)) in log.entries.iter().zip(&rows).enumerate() {
-        let mut spans = lanes(t, &row.node, width);
+        let geo = &geometry[i];
+        let node = t.graph_lane(geo.color);
+        let marker = || graph_image::marker(t.glyphs.gutter, node);
+        let mut spans = if image {
+            vec![
+                graph_image::cells(Drawing::commit(
+                    width,
+                    geo,
+                    Node::Dot,
+                    theme::to_rgb(node),
+                    lane_rgb,
+                )),
+                marker(),
+                Span::raw(" "),
+            ]
+        } else {
+            lanes(t, &row.node, width)
+        };
         spans.push(Span::styled(e.hash.clone(), Style::new().fg(t.hash)));
         spans.push(Span::raw(" "));
         spans.extend(ref_chips(t, &e.refs));
@@ -556,12 +576,21 @@ pub fn build_log(t: &Theme, title: &str, log: &LogState) -> Section {
         if let Some(d) = log.details.get(&e.hash) {
             sec.crumb = Some(details_crumb(&e.hash, d));
             for line in details_lines(t, d) {
-                let mut spans = lanes(t, &row.below, width);
+                let mut spans = if image {
+                    vec![
+                        graph_image::cells(Drawing::under(width, &geo.below(), lane_rgb)),
+                        marker(),
+                        Span::raw(" "),
+                    ]
+                } else {
+                    lanes(t, &row.below, width)
+                };
                 spans.extend(line.spans);
                 sec.push_body(Line::from(spans));
             }
         }
-        if let Some(join) = rows.get(i + 1).and_then(|r| r.join.as_ref()) {
+        // The image's rows join lanes themselves.
+        if !image && let Some(join) = rows.get(i + 1).and_then(|r| r.join.as_ref()) {
             let line = Line::from(lanes(t, join, width));
             sec.folded_body.push(Rc::new(line.clone()));
             sec.push_body(line);
@@ -571,17 +600,28 @@ pub fn build_log(t: &Theme, title: &str, log: &LogState) -> Section {
     root
 }
 
+/// Each entry's parents by their index in `entries`; a parent not listed
+/// (cut off by a limit or a filter) is dropped.
+fn parent_edges(entries: &[LogEntry]) -> Vec<Vec<Edge>> {
+    let mut index = HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        index.entry(e.hash.as_str()).or_insert(i);
+    }
+    entries
+        .iter()
+        .map(|e| {
+            e.parents
+                .iter()
+                .filter_map(|p| index.get(p.as_str()))
+                .map(|&to| Edge { to, dashed: false })
+                .collect()
+        })
+        .collect()
+}
+
 /// Graph cells as spans, padded to `width` cells so the hashes line up.
 fn lanes(t: &Theme, cells: &[graph::Cell], width: usize) -> Vec<Span<'static>> {
-    let colors = [
-        t.graph_lane_1,
-        t.graph_lane_2,
-        t.graph_lane_3,
-        t.graph_lane_4,
-        t.graph_lane_5,
-        t.graph_lane_6,
-    ];
-    let lane = |i: usize| Style::new().fg(colors[i % colors.len()]);
+    let lane = |i: usize| Style::new().fg(t.graph_lane(i));
     let mut spans: Vec<Span<'static>> = cells
         .iter()
         .flat_map(|c| {

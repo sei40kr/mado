@@ -7,6 +7,8 @@ use std::str::FromStr;
 
 use ratatui::style::Color;
 
+use crate::ui::graph_image::Rgb;
+
 // One theme per file: each `<name>.rs` here exposes `pub(super) fn build() ->
 // Theme` and gets one row in `PRESETS` below.
 mod tokyo_night;
@@ -18,11 +20,13 @@ macro_rules! theme {
             $(pub $field: Color,)+
             /// The symbols drawn with the colours; `ascii = true` swaps them.
             pub glyphs: Glyphs,
+            /// Draw the log graph as images rather than text.
+            pub graph_image: bool,
         }
 
         impl Default for Theme {
             fn default() -> Self {
-                Self { $($field: $default,)+ glyphs: Glyphs::UNICODE }
+                Self { $($field: $default,)+ glyphs: Glyphs::UNICODE, graph_image: false }
             }
         }
 
@@ -140,6 +144,18 @@ theme! {
 // ---------------------------------------------------------------------------
 
 impl Theme {
+    /// The colour of log graph lane colour `i`: the lane roles in turn.
+    pub fn graph_lane(&self, i: usize) -> Color {
+        [
+            self.graph_lane_1,
+            self.graph_lane_2,
+            self.graph_lane_3,
+            self.graph_lane_4,
+            self.graph_lane_5,
+            self.graph_lane_6,
+        ][i % 6]
+    }
+
     /// The built-in preset for `name`, or `None` if there is no such preset.
     pub fn preset(name: &str) -> Option<Theme> {
         PRESETS
@@ -196,6 +212,61 @@ impl Glyphs {
     };
 }
 
+/// The pixels a colour paints, for images.
+///
+/// shortcut: named and indexed colours map through xterm's default palette,
+/// not the terminal's own (it is not queried); query it with OSC 4 if a
+/// theme's named lane colours look off in the image graph.
+pub fn to_rgb(color: Color) -> Rgb {
+    const ANSI: [Rgb; 16] = [
+        [0, 0, 0],
+        [205, 0, 0],
+        [0, 205, 0],
+        [205, 205, 0],
+        [0, 0, 238],
+        [205, 0, 205],
+        [0, 205, 205],
+        [229, 229, 229],
+        [127, 127, 127],
+        [255, 0, 0],
+        [0, 255, 0],
+        [255, 255, 0],
+        [92, 92, 255],
+        [255, 0, 255],
+        [0, 255, 255],
+        [255, 255, 255],
+    ];
+    let index = match color {
+        Color::Rgb(r, g, b) => return [r, g, b],
+        Color::Indexed(i) => i,
+        Color::Reset | Color::Gray => 7,
+        Color::Black => 0,
+        Color::Red => 1,
+        Color::Green => 2,
+        Color::Yellow => 3,
+        Color::Blue => 4,
+        Color::Magenta => 5,
+        Color::Cyan => 6,
+        Color::DarkGray => 8,
+        Color::LightRed => 9,
+        Color::LightGreen => 10,
+        Color::LightYellow => 11,
+        Color::LightBlue => 12,
+        Color::LightMagenta => 13,
+        Color::LightCyan => 14,
+        Color::White => 15,
+    };
+    match index {
+        0..16 => ANSI[usize::from(index)],
+        16..232 => {
+            let level = |n: u8| if n == 0 { 0 } else { 55 + 40 * n };
+            let n = index - 16;
+            [level(n / 36), level(n / 6 % 6), level(n % 6)]
+        }
+        _ => [8 + 10 * (index - 232); 3],
+    }
+}
+
 /// `0xRRGGBB` literal to a truecolor `Color`. Keeps the per-theme palette
 /// tables readable; shared by every file in this module.
 pub(super) const fn rgb(hex: u32) -> Color {
@@ -230,6 +301,18 @@ mod tests {
         assert_eq!(t.diff_add_bg, Color::Rgb(0x1c, 0x2f, 0x36));
         assert!(Theme::preset("no-such-theme").is_none());
         assert!(preset_names().contains("tokyo-night"));
+    }
+
+    #[test]
+    fn colours_resolve_to_pixels_through_the_xterm_palette() {
+        assert_eq!(to_rgb(Color::Rgb(1, 2, 3)), [1, 2, 3]);
+        assert_eq!(to_rgb(Color::Blue), [0, 0, 238]);
+        assert_eq!(to_rgb(Color::Indexed(12)), [92, 92, 255]);
+        assert_eq!(to_rgb(Color::Indexed(16)), [0, 0, 0]);
+        assert_eq!(to_rgb(Color::Indexed(196)), [255, 0, 0]);
+        assert_eq!(to_rgb(Color::Indexed(110)), [135, 175, 215]);
+        assert_eq!(to_rgb(Color::Indexed(232)), [8, 8, 8]);
+        assert_eq!(to_rgb(Color::Indexed(255)), [238, 238, 238]);
     }
 
     #[test]

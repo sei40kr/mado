@@ -3,6 +3,8 @@
 
 pub mod command;
 pub mod diff;
+pub mod graph;
+pub mod graph_image;
 pub mod input;
 pub mod keymap;
 pub mod pane;

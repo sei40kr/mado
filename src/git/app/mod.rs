@@ -16,7 +16,6 @@ pub mod build;
 pub mod command;
 mod draw;
 mod dwim;
-mod graph;
 pub mod guard;
 mod keys;
 pub mod menu;

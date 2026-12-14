@@ -11,12 +11,15 @@ use ratatui::text::{Line, Span};
 
 use crate::jj::Outcome;
 use crate::jj::app::section::{Group, Section, SectionValue};
+use crate::jj::graph;
 use crate::jj::op::{BookmarkRef, CommitId, LogQuery, LogScope, OperationId, Revset};
 use crate::jj::types::{
     DiffArea, FileDiff, LogRow, OpEntry, OpLogRow, OpSummary, RevEntry, StatusSnapshot, undo_target,
 };
-use crate::theme::Theme;
+use crate::theme::{self, Theme};
 use crate::ui::diff;
+use crate::ui::graph::{Row, layout};
+use crate::ui::graph_image::{self, Drawing, Node};
 
 /// Log rows sit this far in under their heading.
 const INDENT: &str = "  ";
@@ -411,6 +414,10 @@ pub type LoadedFiles = HashMap<CommitId, Option<Vec<FileDiff>>>;
 /// With `files` (the log buffer) every revision folds, and opening one
 /// shows the files it changed: those loaded, else a note that they are
 /// loading.
+///
+/// When the theme draws the graph as images, each revision's picture is
+/// laid out from the parents traced through jj's graph; pure graph lines
+/// are dropped, save the "(elided revisions)" text.
 pub fn push_log_rows(
     t: &Theme,
     parent: &mut Section,
@@ -419,9 +426,36 @@ pub fn push_log_rows(
 ) {
     let parent_id = parent.id;
     let width = graph_width(rows);
+    let image = image_graph(t, rows);
+    let mut geometry = image.iter().flat_map(|(rows, _)| rows);
+    let lane_rgb = |i| theme::to_rgb(t.graph_lane(i));
+    // In image mode, what lines under the last revision start with.
+    let mut lead_last: Option<Vec<Span<'static>>> = None;
     for row in rows {
         match row {
             LogRow::Rev(e) => {
+                // In image mode: the revision's picture, and its lines'.
+                let pictures = image.as_ref().map(|(_, lanes)| {
+                    let g = geometry.next().expect("a geometry row per revision");
+                    let (node, color) = image_node(t, e, g);
+                    let rgb = theme::to_rgb(color);
+                    let commit = Drawing::commit(*lanes, g, node, rgb, lane_rgb);
+                    let under = Drawing::under(*lanes, &g.below(), lane_rgb);
+                    let marker = graph_image::marker(t.glyphs.gutter, color);
+                    (
+                        vec![graph_image::cells(commit), marker.clone(), Span::raw(" ")],
+                        vec![
+                            Span::raw(INDENT),
+                            graph_image::cells(under),
+                            marker,
+                            Span::raw(" "),
+                        ],
+                    )
+                });
+                let graph = match &pictures {
+                    Some((commit, _)) => commit.clone(),
+                    None => graph_spans(t, &e.graph, width, node_style(t, e)),
+                };
                 let mut sec = Section::new(
                     parent_id,
                     &format!("rev:{}", e.change_id),
@@ -429,21 +463,29 @@ pub fn push_log_rows(
                         change_id: e.change_id.clone(),
                         commit_id: e.commit_id.clone(),
                     },
-                    rev_log_line(t, e, width),
+                    rev_log_line(t, e, graph),
                 );
                 sec.margin = log_margin(t, e);
                 sec.crumb = Some(e.change_id.to_string());
                 for (graph, text) in &e.body {
-                    let mut spans = under(t, graph, width);
+                    let mut spans = match &pictures {
+                        Some((_, lead)) => lead.clone(),
+                        None => under(t, graph, width),
+                    };
                     spans.push(Span::raw(text.clone()));
                     sec.push_body(Line::from(spans));
                 }
-                sec.folded_body = folded_graph(&e.graph, &e.body)
-                    .map(|g| Rc::new(graph_line(t, &g, width)))
-                    .collect();
+                if pictures.is_none() {
+                    sec.folded_body = folded_graph(&e.graph, &e.body)
+                        .map(|g| Rc::new(graph_line(t, &g, width)))
+                        .collect();
+                }
                 sec.collapsed = !e.body.is_empty();
                 if let Some(files) = files {
-                    let lead = under(t, &continuation(e), width);
+                    let lead = match &pictures {
+                        Some((_, lead)) => lead.clone(),
+                        None => under(t, &continuation(e), width),
+                    };
                     let loaded = files.get(&e.commit_id).cloned().flatten();
                     for line in changed_files(t, &lead, !e.body.is_empty(), loaded.as_deref()) {
                         sec.push_body(line);
@@ -451,9 +493,23 @@ pub fn push_log_rows(
                     sec.collapsed = true;
                 }
                 parent.children.push(sec);
+                lead_last = pictures.map(|(_, lead)| lead);
             }
             LogRow::Graph(g) => {
-                let line = graph_line(t, g, width);
+                let line = match (&image, &lead_last) {
+                    (None, _) => graph_line(t, g, width),
+                    // The picture draws the graph: only "(elided
+                    // revisions)" is left to say.
+                    (Some(_), lead) => {
+                        let text = g.trim_start_matches(is_edge);
+                        let Some(lead) = lead.as_ref().filter(|_| !text.is_empty()) else {
+                            continue;
+                        };
+                        let mut spans = lead.clone();
+                        spans.push(Span::styled(text.to_string(), Style::new().dim()));
+                        Line::from(spans)
+                    }
+                };
                 match parent.children.last_mut() {
                     Some(last) => {
                         let line = Rc::new(line);
@@ -464,6 +520,33 @@ pub fn push_log_rows(
                 }
             }
         }
+    }
+}
+
+/// The geometry of `rows`' graph as images, with the lanes it spans, when
+/// the theme asks for images, jj drew a graph mado can trace, and
+/// placeholders can address it.
+fn image_graph(t: &Theme, rows: &[LogRow]) -> Option<(Vec<Row>, usize)> {
+    if !t.graph_image {
+        return None;
+    }
+    let geometry = layout(&graph::edges(rows)?);
+    let lanes = geometry.iter().map(Row::lanes).max().unwrap_or(0);
+    graph_image::fits(lanes).then_some((geometry, lanes))
+}
+
+/// A revision's node in the image graph and its colour: the working copy
+/// a ring, a conflict a dot in the conflict role, an immutable revision a
+/// diamond; the rest a dot in the lane's colour.
+fn image_node(t: &Theme, e: &RevEntry, row: &Row) -> (Node, ratatui::style::Color) {
+    if e.is_working_copy {
+        (Node::Ring, t.working_copy)
+    } else if e.has_conflict {
+        (Node::Conflict, t.conflict)
+    } else if e.is_immutable {
+        (Node::Diamond, t.graph_lane(row.color))
+    } else {
+        (Node::Dot, t.graph_lane(row.color))
     }
 }
 
@@ -549,10 +632,11 @@ fn folded_graph<'a>(
     })
 }
 
-/// One log row: graph prefix, change and commit ids, decorations, subject.
-fn rev_log_line(t: &Theme, e: &RevEntry, width: usize) -> Line<'static> {
+/// One log row: the `graph` prefix, change and commit ids, decorations,
+/// subject.
+fn rev_log_line(t: &Theme, e: &RevEntry, graph: Vec<Span<'static>>) -> Line<'static> {
     let mut spans = vec![Span::raw(INDENT)];
-    spans.extend(graph_spans(t, &e.graph, width, node_style(t, e)));
+    spans.extend(graph);
     spans.extend(rev_ids(t, e));
     spans.push(Span::raw("  "));
     spans.extend(decoration_spans(t, e));
@@ -1003,6 +1087,50 @@ pub(super) mod tests {
         build_log(t, &query, rows, &LoadedFiles::new())
     }
 
+    #[test]
+    fn image_nodes_mark_the_working_copy_conflicts_and_immutable_revisions() {
+        use crate::ui::graph_image::PLACEHOLDER;
+        use ratatui::style::Color;
+        let mut t = Theme::preset("tokyo-night").unwrap();
+        t.graph_image = true;
+        // @, ○, ×, the side ○, "├─╯", ◆ ◆ ◆, "~  (elided revisions)".
+        let rows = crate::jj::app::draw::tests::canvas_snapshot().log;
+        let root = log_tree(&t, &rows);
+
+        let geometry = layout(&graph::edges(&rows).unwrap());
+        let lanes = geometry.iter().map(Row::lanes).max().unwrap();
+        let lane_rgb = |i| theme::to_rgb(t.graph_lane(i));
+        let drawn = |i: usize| {
+            let heading = &root.children[i].heading;
+            let span = heading
+                .spans
+                .iter()
+                .find(|s| s.content.starts_with(PLACEHOLDER));
+            let Some(Color::Rgb(r, g, b)) = span.unwrap().style.fg else {
+                panic!("no image id in {heading:?}");
+            };
+            graph_image::drawing(u32::from_be_bytes([0, r, g, b])).unwrap()
+        };
+        let lane = |i: usize| t.graph_lane(geometry[i].color);
+        let expect = |i: usize, node, color| {
+            Drawing::commit(lanes, &geometry[i], node, theme::to_rgb(color), lane_rgb)
+        };
+        assert_eq!(drawn(0), expect(0, Node::Ring, t.working_copy));
+        assert_eq!(drawn(1), expect(1, Node::Dot, lane(1)));
+        assert_eq!(drawn(2), expect(2, Node::Conflict, t.conflict));
+        assert_eq!(drawn(4), expect(4, Node::Diamond, lane(4)));
+        // The pictures join the side branch: "├─╯" is gone. Only the elided
+        // revisions' text stays, under the last revision.
+        assert!(root.children[3].folded_body.is_empty());
+        let elided: Vec<String> = root.children[6]
+            .folded_body
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        assert_eq!(elided.len(), 1);
+        assert!(elided[0].ends_with(" (elided revisions)"), "{elided:?}");
+    }
+
     pub(crate) fn rev(change_id: &str, subject: &str) -> RevEntry {
         RevEntry {
             graph: "○  ".into(),
@@ -1155,7 +1283,7 @@ pub(super) mod tests {
             BookmarkRef::parse("main").unwrap(),
             BookmarkRef::parse("main@origin").unwrap(),
         ];
-        let line = rev_log_line(&t, &e, 3);
+        let line = rev_log_line(&t, &e, Vec::new());
         assert!(line.to_string().ends_with(
             "  conflict   divergent   main   main@origin   v0.1.0  (hidden) (empty) (no description set)"
         ));

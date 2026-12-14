@@ -1,0 +1,49 @@
+---
+source: src/ui/graph_image.rs
+expression: "ascii(&drawings, CELL)"
+---
+                                
+                                
+                                
+                                
+                                
+       bbbb                     
+      bBBBBb                    
+     bBBBBBBb                   
+     bBBBBBBb   RRr             
+     bBBBBBBb   RRr             
+     bBBBBBBb          rr       
+      bBBBBb                    
+       bBBb                     
+        BB                      
+        BB                      
+        BB                      
+        BB              RR      
+        BB              RR      
+        BB              rr      
+        BB                      
+        BB                      
+       bBBb                     
+      bBBBBb                    
+     bBBBBBBb                   
+     bBBBBBBb           RR      
+     bBBBBBBb           RR      
+     bBBBBBBb           rr      
+      bBBBBb                    
+       bBBb                     
+        BB                      
+        BB                      
+        BB                      
+        BB              RR      
+        BB              RR      
+        BB              rr      
+        BB                      
+        BB                      
+       bBBb                     
+      bBBBBb                    
+     bBBBBBBb                   
+     bBBBBBBb   RRr             
+     bBBBBBBb   RRr             
+     bBBBBBBb                   
+      bBBBBb                    
+       bbbb
