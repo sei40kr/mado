@@ -11,3 +11,4 @@ pub mod section;
 pub mod sheet;
 pub mod toast;
 pub mod transient;
+pub mod widen;

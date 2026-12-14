@@ -4,6 +4,7 @@
 //! scrolloff = 3
 //! theme = "tokyo-night"   # a built-in preset (see theme::PRESETS)
 //! ascii = true            # draw >v*o| for ▸▾●○▎
+//! wide_symbols = true     # the font draws ↑ ● ✓ and icons two cells wide
 //!
 //! [colors]                # role names: see src/theme/mod.rs
 //! diff-add  = "green"     # layered on top of the chosen preset
@@ -50,6 +51,9 @@ pub struct Config {
     pub theme: Option<String>,
     /// Draw ASCII in place of the Box Drawing and Geometric Shapes symbols.
     pub ascii: bool,
+    /// The font draws arrows, shapes and icons two cells wide: open a gap
+    /// after each one that touches text.
+    pub wide_symbols: bool,
     pub colors: Vec<(String, String)>,
     /// `[keys.global]`: shared commands, bound in both backends.
     pub shared_keys: Vec<Binding>,
@@ -99,6 +103,10 @@ pub fn parse(table: &Table) -> (Config, Vec<String>) {
             "ascii" => match value.as_bool() {
                 Some(on) => cfg.ascii = on,
                 None => w.push("config: ascii must be true or false".into()),
+            },
+            "wide_symbols" => match value.as_bool() {
+                Some(on) => cfg.wide_symbols = on,
+                None => w.push("config: wide_symbols must be true or false".into()),
             },
             "colors" => cfg.colors = strings(value, "[colors]", &mut w),
             "keys" => {
@@ -365,6 +373,7 @@ mod tests {
 scrolloff = 5
 theme = "tokyo-night"
 ascii = true
+wide_symbols = true
 
 [colors]
 diff-add = "green"
@@ -393,6 +402,7 @@ log_revset = "::@"
     fn a_valid_file_applies_without_warnings() {
         let (cfg, mut w) = parsed(VALID);
         assert_eq!(cfg.scrolloff, Some(5));
+        assert!(cfg.wide_symbols);
         assert_eq!(theme(&cfg, &mut w).glyphs, crate::theme::Glyphs::ASCII);
         assert_eq!(cfg.log_revset.as_deref(), Some("::@"));
         assert_eq!(

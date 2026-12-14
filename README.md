@@ -91,6 +91,7 @@ Shared settings sit at the top level. Key bindings for one backend go under `[gi
 scrolloff = 3
 theme = "tokyo-night"    # the built-in preset
 ascii = true             # draw ASCII in place of box drawing and shape symbols
+wide_symbols = true      # the font draws ↑ ● ✓ and icons two cells wide (Iosevka, non-Mono Nerd Fonts)
 
 [colors]                 # theme roles, layered over the preset
 diff-add = "green"

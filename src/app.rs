@@ -124,6 +124,8 @@ pub struct Setup {
     pub tx: Sender<AppEvent>,
     pub theme: Theme,
     pub scrolloff: usize,
+    /// `wide_symbols`.
+    pub wide_symbols: bool,
     pub git_keys: Keymaps<git::app::BufferKind, git::app::command::Command>,
     pub jj_keys: Keymaps<jj::app::BufferKind, jj::app::command::Command>,
     /// `[jj] log_revset`.
@@ -451,6 +453,9 @@ impl Session {
             Backend::Git(app) => app.draw(f, rest),
         }
         crate::ui::toast::draw(f, rest, theme, &self.toasts);
+        if self.setup.wide_symbols {
+            crate::ui::widen::widen(f.buffer_mut(), area);
+        }
     }
 
     pub fn should_quit(&self) -> bool {
@@ -571,6 +576,7 @@ pub(crate) mod tests {
             tx: crossbeam_channel::unbounded().0,
             theme: Theme::default(),
             scrolloff: 3,
+            wide_symbols: false,
             git_keys: git::app::command::default_keymaps(),
             jj_keys: jj::app::command::default_keymaps(),
             log_revset: None,
