@@ -20,6 +20,10 @@ mkShell {
     # The integration tests run the real binaries.
     pkgs.git
     pkgs.jujutsu
+    # demo/record.sh records docs/demo.gif, in the fonts demo/demo.tape names.
+    pkgs.vhs
+    pkgs.jetbrains-mono
+    pkgs.dejavu_fonts
   ];
 
   env = {
