@@ -4,6 +4,15 @@ A Magit-style terminal UI for git and jj in one binary. It succeeds [rugit](http
 
 ![mado opens a colocated repository in jj, shows the log and the rebase transient, then switches to git with g t](docs/demo.gif)
 
+## Screenshots
+
+| jj | git |
+| --- | --- |
+| ![Status: a file's diff unfolded, with changed words lit](docs/screens/jj-status.png) | ![Status in a colocated repository: the guard's band, unstaged changes with word diff](docs/screens/git-status.png) |
+| ![Log: graph, conflict and bookmark chips](docs/screens/jj-log.png) | ![Log of all branches with graph lanes](docs/screens/git-log.png) |
+| ![Rebase sheet: what each scope moves, and the command it will run](docs/screens/jj-rebase.png) | ![Branch sheet under the guard: blocked actions dimmed, with the jj operation to use](docs/screens/git-branch-guard.png) |
+| ![Operation log: where u undo returns](docs/screens/jj-op-log.png) | ![Discard asks in a dialog that names what is lost](docs/screens/git-discard.png) |
+
 ## Install
 
 With Nix:
@@ -123,15 +132,15 @@ nix flake check                            # package, clippy, tests, pre-commit 
 
 [`GLOSSARY.md`](GLOSSARY.md) defines the terms the code uses. [`docs/adr/`](docs/adr/) records the design decisions.
 
-### Refreshing the demo GIF
+### Refreshing the demo GIF and screenshots
 
-After a UI change, re-record `docs/demo.gif`:
+After a UI change, re-record `docs/demo.gif` and `docs/screens/`:
 
 ```sh
 nix develop -c demo/record.sh
 ```
 
-The script builds the release binary and rebuilds the demo repository in `target/demo` from scratch. Then it records [`demo/demo.tape`](demo/demo.tape) with [VHS](https://github.com/charmbracelet/vhs). [`demo/setup.sh`](demo/setup.sh) fixes the names, dates, and jj seeds, and keeps your own git and jj config out, so every run produces a repository with the same ids. It prints the operation id, the commit ids, and an index hash, so you can compare two runs.
+The script builds the release binary and rebuilds the demo repository in `target/demo` from scratch. Then it records [`demo/demo.tape`](demo/demo.tape) and [`demo/screens.tape`](demo/screens.tape) with [VHS](https://github.com/charmbracelet/vhs), each on a fresh copy. [`demo/setup.sh`](demo/setup.sh) fixes the names, dates, and jj seeds, and keeps your own git and jj config out, so every run produces a repository with the same ids. It prints the operation id, the commit ids, and an index hash, so you can compare two runs.
 
 To look around the demo repository, run `nix develop -c demo/setup.sh bash`, then `cd ~/lumen`.
 
