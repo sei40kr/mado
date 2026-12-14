@@ -10,7 +10,7 @@ use crate::jj::app::command::{Command, Menu};
 use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::types::DiffArea;
 use crate::ui::command::{FoldCmd, Shared};
-use crate::ui::render::{self, Pill, Screen, help_lines};
+use crate::ui::render::{self, Dialog, Pill, Screen, help_lines};
 
 use super::{App, BufferKind};
 
@@ -162,7 +162,10 @@ impl App {
                 gating: None,
                 extras,
                 hints,
-                confirm: self.confirm.as_ref().map(|c| c.prompt.as_str()),
+                confirm: self.confirm.as_ref().map(|c| Dialog {
+                    title: &c.prompt,
+                    lost: &c.lost,
+                }),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),
                 help: help.map(|lines| (lines, &mut self.help_scroll)),
@@ -388,6 +391,14 @@ pub(crate) mod tests {
         });
         let backend = crate::app::Backend::Jj(status_app_of(snapshot));
         insta::assert_snapshot!(render(&mut session(colocated(), backend), 120, 6));
+    }
+
+    #[test]
+    fn abandoning_asks_in_a_dialog_naming_the_revision() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = canvas_app();
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        insta::assert_snapshot!(render_at(&mut app, 120, 32));
     }
 
     #[test]

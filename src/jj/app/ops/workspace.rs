@@ -73,6 +73,7 @@ impl App {
                     let op = WorkspaceOp::Forget(name.clone());
                     app.confirm = Some(Confirm {
                         prompt: format!("Forget workspace {name}?"),
+                        lost: vec![name.to_string()],
                         action: PendingAction::Jj {
                             desc: format!("forget workspace {name}"),
                             run: Box::new(move |jj| jj.workspace(&op)),

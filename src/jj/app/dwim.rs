@@ -3,12 +3,21 @@
 //! abandons a revision or restores (discards) a working-copy file depending
 //! on where point is.
 
-use crate::jj::app::BufferKind;
 use crate::jj::app::section::{Group, SectionValue};
+use crate::jj::app::{BufferKind, build};
 use crate::jj::op::{LogQuery, LogScope, Restore, Revset};
-use crate::jj::types::DiffArea;
+use crate::jj::types::{DiffArea, FileDiff, OpLogRow};
+use crate::ui::diff;
 
 use super::{App, Confirm, PendingAction};
+
+/// Each of `files` with the lines it changes: what restoring them loses.
+fn lost_files<'a>(files: impl IntoIterator<Item = &'a FileDiff>) -> Vec<String> {
+    files
+        .into_iter()
+        .map(|fd| diff::file_stat(fd.path.as_str(), build::file_counts(fd)))
+        .collect()
+}
 
 impl App {
     /// Copy the revision the current buffer is about (magit-copy-buffer-revision,
@@ -67,8 +76,17 @@ impl App {
         match pane.value_at_cursor() {
             SectionValue::Revision { change_id, .. } => {
                 let rev = Revset::from(change_id);
+                // The row as the buffer shows it, without its graph.
+                let row = pane.section_at_cursor().map(|s| {
+                    let heading = s.heading.to_string();
+                    heading
+                        .trim_start_matches(|c: char| !c.is_alphanumeric())
+                        .trim_end()
+                        .to_string()
+                });
                 self.confirm = Some(Confirm {
                     prompt: format!("Abandon revision {rev}?"),
+                    lost: row.into_iter().collect(),
                     action: PendingAction::Jj {
                         desc: format!("abandon {rev}"),
                         run: Box::new(move |jj| jj.abandon(&rev)),
@@ -84,8 +102,13 @@ impl App {
                 path,
                 ..
             } => {
+                let file = self
+                    .buffers
+                    .last()
+                    .and_then(|b| b.find_file(DiffArea::WorkingCopy, &path));
                 self.confirm = Some(Confirm {
                     prompt: format!("Restore {path} (discard its changes)?"),
+                    lost: lost_files(file),
                     action: PendingAction::Jj {
                         desc: format!("restore {path}"),
                         run: Box::new(move |jj| jj.restore(&Restore::Path(path))),
@@ -93,8 +116,10 @@ impl App {
                 });
             }
             SectionValue::Group(Group::Changes) => {
+                let files = self.snapshot.as_ref().map(|s| lost_files(s.diff.iter()));
                 self.confirm = Some(Confirm {
                     prompt: "Restore the whole working copy (discard all changes)?".into(),
+                    lost: files.unwrap_or_default(),
                     action: PendingAction::Jj {
                         desc: "restore working copy".into(),
                         run: Box::new(|jj| jj.restore(&Restore::WorkingCopy)),
@@ -170,8 +195,21 @@ impl App {
     pub(super) fn op_restore_at_point(&mut self) {
         match self.buffers.last().map(|b| b.pane.value_at_cursor()) {
             Some(SectionValue::Operation { op_id: op }) => {
+                // The operations after it, which the restore takes back.
+                let after = self.buffers.last().map(|b| {
+                    b.op_rows
+                        .iter()
+                        .filter_map(|r| match r {
+                            OpLogRow::Op(o) => Some(o),
+                            OpLogRow::Graph(_) => None,
+                        })
+                        .take_while(|o| o.id != op)
+                        .map(|o| format!("{}  {}", o.id, o.description))
+                        .collect()
+                });
                 self.confirm = Some(Confirm {
                     prompt: format!("Restore the repo to operation {op}?"),
+                    lost: after.unwrap_or_default(),
                     action: PendingAction::Jj {
                         desc: format!("op restore {op}"),
                         run: Box::new(move |jj| jj.op_restore(&op)),

@@ -83,7 +83,7 @@ impl App {
         };
         let op = Op::Reset { mode, to };
         match confirm {
-            Some(prompt) => self.confirm_op(prompt, desc, op),
+            Some(prompt) => self.confirm_op(prompt, self.lost_uncommitted(), desc, op),
             None => self.run_op(desc, op),
         }
     }

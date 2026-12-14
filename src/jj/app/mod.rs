@@ -181,6 +181,8 @@ pub type BgOp = Box<dyn FnOnce(&dyn Jj) -> Result<Outcome, JjError> + Send + 'st
 /// A destructive action awaiting y/n confirmation.
 pub struct Confirm {
     pub prompt: String,
+    /// What it loses, a line each, for the dialog.
+    pub lost: Vec<String>,
     pub action: PendingAction,
 }
 

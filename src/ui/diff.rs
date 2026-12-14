@@ -219,6 +219,20 @@ pub fn count(lines: &[String]) -> (usize, usize) {
         })
 }
 
+/// `path  +a −r`: a file and the lines it adds and removes, a side with
+/// nothing left out; how a confirmation lists a file it would lose.
+pub fn file_stat(path: &str, (added, removed): (usize, usize)) -> String {
+    let mut out = path.to_string();
+    if added > 0 {
+        out.push_str(&format!("  +{added}"));
+    }
+    if removed > 0 {
+        out.push_str(if added > 0 { " " } else { "  " });
+        out.push_str(&format!("−{removed}"));
+    }
+    out
+}
+
 /// A path as its dimmed directory and its emphasised basename.
 pub fn path_spans(path: &str) -> Vec<Span<'static>> {
     let (dir, base) = match path.trim_end_matches('/').rfind('/') {

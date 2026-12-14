@@ -369,7 +369,7 @@ fn guard_band(t: &Theme, level: Level, jj: &JjState, detached: bool) -> Line<'st
 }
 
 /// Lines `fd` adds and removes.
-fn added_removed(fd: &FileDiff) -> (usize, usize) {
+pub(super) fn added_removed(fd: &FileDiff) -> (usize, usize) {
     fd.hunks.iter().fold((0, 0), |(a, r), h| {
         let (ha, hr) = diff::count(&h.lines);
         (a + ha, r + hr)

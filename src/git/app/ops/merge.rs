@@ -210,6 +210,7 @@ impl App {
         if self.require_stopped(RepoState::Merging, "merge") {
             self.confirm_op(
                 "Abort the merge in progress?".into(),
+                self.lost_uncommitted(),
                 "abort merge",
                 Op::MergeAbort,
             );

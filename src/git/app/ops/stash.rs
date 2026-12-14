@@ -131,6 +131,7 @@ impl App {
                 StashUse::Pop => app.run_op(format!("pop {stash}"), Op::Stash(StashOp::Pop(index))),
                 StashUse::Drop => app.confirm_op(
                     format!("Drop {stash}?"),
+                    vec![picked.clone()],
                     format!("drop {stash}"),
                     Op::Stash(StashOp::Drop(index)),
                 ),

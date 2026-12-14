@@ -63,6 +63,7 @@ impl App {
                     let op = TagOp::Delete(name.clone());
                     app.confirm = Some(Confirm {
                         prompt: format!("Delete tag {name}?"),
+                        lost: vec![name.to_string()],
                         action: PendingAction::Jj {
                             desc: format!("delete tag {name}"),
                             run: Box::new(move |jj| jj.tag(&op)),

@@ -3,7 +3,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use crate::ui::render::{self, MenuExtras, Pill, Screen, help_lines};
+use crate::ui::render::{self, Dialog, MenuExtras, Pill, Screen, help_lines};
 
 use super::menu::TransientAction;
 use super::{App, BufferKind, guard};
@@ -59,7 +59,10 @@ impl App {
                 gating: guard::gating(colocated, &gate),
                 extras,
                 hints,
-                confirm: self.confirm.as_ref().map(|c| c.prompt.as_str()),
+                confirm: self.confirm.as_ref().map(|c| Dialog {
+                    title: &c.prompt,
+                    lost: &c.lost,
+                }),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),
                 help: help.map(|lines| (lines, &mut self.help_scroll)),
@@ -237,6 +240,16 @@ mod tests {
         let (mut app, fake, rx) = app();
         fake.set_snapshot(canvas_snapshot());
         canvas_status(&mut app, &rx);
+        insta::assert_snapshot!(render_at(&mut app, 110, 34));
+    }
+
+    #[test]
+    fn discarding_a_hunk_asks_in_a_dialog_naming_what_is_lost() {
+        let (mut app, fake, rx) = app();
+        fake.set_snapshot(canvas_snapshot());
+        canvas_status(&mut app, &rx);
+        goto(&mut app, "@@ -322");
+        crate::git::app::tests::keys(&mut app, "x");
         insta::assert_snapshot!(render_at(&mut app, 110, 34));
     }
 

@@ -44,6 +44,7 @@ impl App {
             SequencerStep::Skip => self.run_op(format!("{word} skip"), op),
             SequencerStep::Abort => self.confirm_op(
                 format!("Abort the {word} in progress?"),
+                self.lost_uncommitted(),
                 format!("abort {word}"),
                 op,
             ),

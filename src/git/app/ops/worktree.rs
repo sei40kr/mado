@@ -103,6 +103,7 @@ impl App {
                     move |app, path| {
                         app.confirm_op(
                             format!("Delete worktree {path}?"),
+                            vec![format!("{path} and the changes uncommitted there")],
                             format!("remove worktree {path}"),
                             Op::Worktree(WorktreeOp::Remove { path, force }),
                         );

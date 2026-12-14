@@ -153,6 +153,7 @@ impl App {
                 self.pick_strict("Remove submodule", subs, "no submodules", |app, path| {
                     app.confirm_op(
                         format!("Remove submodule {path} and its working tree?"),
+                        vec![path.to_string()],
                         format!("remove submodule {path}"),
                         Op::Submodule(SubmoduleOp::Remove(path)),
                     );

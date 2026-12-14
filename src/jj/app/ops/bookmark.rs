@@ -40,9 +40,16 @@ impl App {
         self.run_bg(desc, move |jj| jj.bookmark(&op));
     }
 
-    fn bookmark_confirm(&mut self, prompt: String, desc: String, op: BookmarkOp) {
+    fn bookmark_confirm(
+        &mut self,
+        prompt: String,
+        lost: Vec<String>,
+        desc: String,
+        op: BookmarkOp,
+    ) {
         self.confirm = Some(Confirm {
             prompt,
+            lost,
             action: PendingAction::Jj {
                 desc,
                 run: Box::new(move |jj| jj.bookmark(&op)),
@@ -91,6 +98,7 @@ impl App {
                         if let Some(name) = app.accept(BookmarkName::parse(&text)) {
                             app.bookmark_confirm(
                                 format!("Delete bookmark {name}?"),
+                                vec![name.to_string()],
                                 format!("delete bookmark {name}"),
                                 BookmarkOp::Delete(name),
                             );
@@ -147,6 +155,7 @@ impl App {
                         if let Some(name) = app.accept(BookmarkName::parse(&text)) {
                             app.bookmark_confirm(
                                 format!("Forget bookmark {name}?"),
+                                vec![name.to_string()],
                                 format!("forget bookmark {name}"),
                                 BookmarkOp::Forget(name),
                             );

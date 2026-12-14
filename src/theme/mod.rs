@@ -103,8 +103,8 @@ theme! {
     bar_bg:          Color::Black    => "bar-bg",
     bar_fg:          Color::Gray     => "bar-fg",
     message:         Color::Cyan     => "message",
-    warning:         Color::Yellow   => "warning",           // busy indicator, confirm
-    error:           Color::Red      => "error",
+    warning:         Color::Yellow   => "warning",           // busy indicator
+    error:           Color::Red      => "error",             // also the confirm dialog's title and border
     success:         Color::Green    => "success",
     pill_git:        Color::Blue     => "mode-pill-git",     // bottom-bar pill, top-bar segment and sheet rule, git
     pill_jj:         Color::Magenta  => "mode-pill-jj",      // the same for jj

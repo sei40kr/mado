@@ -323,7 +323,12 @@ impl App {
             // The checked-out branch resets hard, losing uncommitted changes.
             let prompt = format!("Discard uncommitted changes and hard-reset to {to}?");
             let mode = ResetMode::Hard;
-            self.confirm_op(prompt, desc, Op::Reset { mode, to });
+            self.confirm_op(
+                prompt,
+                self.lost_uncommitted(),
+                desc,
+                Op::Reset { mode, to },
+            );
         } else {
             self.run_op(desc, Op::ResetBranch { branch, to });
         }
@@ -337,7 +342,8 @@ impl App {
             self.run_op(desc, Op::DeleteBranch { name, force: false });
         } else {
             let prompt = format!("Delete unmerged branch {name}?");
-            self.confirm_op(prompt, desc, Op::DeleteBranch { name, force: true });
+            let lost = vec![format!("the commits on {name} that HEAD does not have")];
+            self.confirm_op(prompt, lost, desc, Op::DeleteBranch { name, force: true });
         }
     }
 

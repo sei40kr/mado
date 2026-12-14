@@ -9,7 +9,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::Theme;
@@ -59,13 +59,33 @@ pub struct Screen<'a, V, A> {
     pub extras: MenuExtras,
     /// Keys and what they would do at point, for the bottom bar.
     pub hints: Vec<(String, String)>,
-    /// A y/n question replacing the status bar.
-    pub confirm: Option<&'a str>,
+    /// A destructive action's question, drawn as a dialog.
+    pub confirm: Option<Dialog<'a>>,
     pub busy: Option<&'a str>,
     pub message: Option<&'a str>,
     /// The help overlay: its lines (see `help_lines`) and the scroll offset,
     /// which drawing clamps to the content.
     pub help: Option<(Vec<Line<'static>>, &'a mut usize)>,
+}
+
+/// A destructive action's question: a dialog in the middle of the screen
+/// that names what will be lost. `y` or RET answers yes, any other key no.
+pub struct Dialog<'a> {
+    /// "Discard changes to src/main.rs?": the action's verb first.
+    pub title: &'a str,
+    /// What will be lost, a line each.
+    pub lost: &'a [String],
+}
+
+impl Dialog<'_> {
+    /// The keys that answer, and what each does.
+    fn keys(&self) -> [(String, String); 2] {
+        let verb = self.title.split_whitespace().next().unwrap_or("yes");
+        [
+            ("y RET".into(), verb.to_lowercase()),
+            ("any other key".into(), "cancel".into()),
+        ]
+    }
 }
 
 /// What a backend adds to an open menu's sheet.
@@ -122,7 +142,63 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
         }
         region.height = used.y - region.y;
     }
+    if let Some(dialog) = &s.confirm {
+        draw_dialog(f, t, dialog, main);
+    }
     draw_help_if(f, s, area);
+}
+
+/// Lines of what will be lost the dialog lists; past them it counts the
+/// rest.
+const LOST_SHOWN: usize = 8;
+
+/// The confirm dialog in the middle of `area`, which it dims: the question,
+/// what will be lost, and the keys that answer.
+fn draw_dialog(f: &mut Frame, t: &Theme, d: &Dialog, area: Rect) {
+    f.buffer_mut()
+        .set_style(area, Style::new().add_modifier(Modifier::DIM));
+    let mut lines = vec![
+        Line::from(Span::styled(
+            d.title.to_string(),
+            Style::new().fg(t.error).bold(),
+        )),
+        Line::default(),
+    ];
+    let shown = if d.lost.len() > LOST_SHOWN {
+        LOST_SHOWN - 1
+    } else {
+        d.lost.len()
+    };
+    lines.extend(d.lost[..shown].iter().map(|l| Line::from(l.clone())));
+    if shown < d.lost.len() {
+        let more = format!("… {} more", d.lost.len() - shown);
+        lines.push(Line::from(Span::styled(more, Style::new().dim())));
+    }
+    if !d.lost.is_empty() {
+        lines.push(Line::default());
+    }
+    let [yes, no] = d.keys();
+    let mut keys = key_hint(t, &yes.0, &yes.1);
+    keys.push(Span::raw("   "));
+    keys.extend(key_hint(t, &no.0, &no.1));
+    lines.push(Line::from(keys));
+
+    // A column of padding inside each border.
+    let width = (lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4).min(area.width);
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    f.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(t.error))
+        .padding(Padding::horizontal(1))
+        .style(Style::new().bg(t.sheet_bg));
+    f.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
 /// The sheets the screen shows over the buffer, bottom first, each with
@@ -635,16 +711,6 @@ fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
     let t = s.theme;
     let base = Style::new().bg(t.bar_bg).fg(t.bar_fg);
 
-    if let Some(confirm) = s.confirm {
-        let p = Paragraph::new(Line::from(vec![
-            Span::styled(confirm.to_string(), Style::new().fg(t.warning).bold()),
-            Span::styled(" (y/n)", Style::new().fg(t.warning)),
-        ]))
-        .style(base);
-        f.render_widget(p, area);
-        return;
-    }
-
     let mut right: Vec<Span<'static>> = Vec::new();
     if !s.pending.is_empty() {
         right.push(Span::styled(format_keys(s.pending), Style::new().fg(t.key)));
@@ -656,6 +722,7 @@ fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
                 .collect()
         };
         let hints = match (s.input, s.transient) {
+            _ if s.confirm.is_some() => s.confirm.iter().flat_map(Dialog::keys).collect(),
             (Some(i), _) if i.prompt == SEARCH_PROMPT => {
                 fixed(&[("RET", "confirm, then n/N"), ("ESC", "back to origin")])
             }
@@ -670,7 +737,8 @@ fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
             _ if s.help.is_some() => fixed(&[("q", "close")]),
             _ => std::mem::take(&mut s.hints),
         };
-        if let (Some(query), None) = (s.search, s.input)
+        // A question's keys take the room the search count would.
+        if let (Some(query), None, None) = (s.search, s.input, &s.confirm)
             && let Some(pane) = s.pane.as_deref_mut()
         {
             let cursor = pane.cursor;
@@ -1037,6 +1105,30 @@ mod tests {
                 message: None,
                 help: None,
             }
+        }
+
+        #[test]
+        fn a_long_confirmation_counts_what_it_leaves_out() {
+            let t = Theme::default();
+            let lost: Vec<String> = (1..=10).map(|i| format!("file{i}")).collect();
+            let shown = render(
+                60,
+                20,
+                Screen {
+                    confirm: Some(super::super::Dialog {
+                        title: "Discard all unstaged changes?",
+                        lost: &lost,
+                    }),
+                    ..screen(&t, None)
+                },
+            )
+            .to_string();
+            assert!(
+                shown.contains("file7") && !shown.contains("file8"),
+                "{shown}"
+            );
+            assert!(shown.contains("… 3 more"), "{shown}");
+            assert!(shown.contains("y RET discard"), "{shown}");
         }
 
         #[test]

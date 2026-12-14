@@ -4,12 +4,22 @@
 
 use crate::git::op::{ApplyTo, Op, Pathspec, Rev};
 use crate::git::patch::{self, LineOp};
-use crate::git::types::DiffArea;
+use crate::git::types::{DiffArea, FileDiff};
 use crate::ui::command::{FoldCmd, Shared};
+use crate::ui::diff;
 
+use super::build::added_removed;
 use super::command::{Command, Menu};
 use super::section::{Group, SectionValue};
 use super::{App, BufferKind, Confirm, PendingAction};
+
+/// Each of `files` with the lines it changes: what discarding them loses.
+fn lost_files<'a>(files: impl IntoIterator<Item = &'a FileDiff>) -> Vec<String> {
+    files
+        .into_iter()
+        .map(|fd| diff::file_stat(&fd.path, added_removed(fd)))
+        .collect()
+}
 
 impl App {
     /// Run `op` in the background under `desc`.
@@ -21,19 +31,40 @@ impl App {
         self.run_bg(desc, run);
     }
 
-    /// Ask before running `op`.
-    pub(super) fn confirm_op(&mut self, prompt: String, desc: impl Into<String>, op: Op) {
+    /// Ask before running `op`, naming what it loses.
+    pub(super) fn confirm_op(
+        &mut self,
+        prompt: String,
+        lost: Vec<String>,
+        desc: impl Into<String>,
+        op: Op,
+    ) {
         if !self.permit_op(&op) {
             return;
         }
         let run = Box::new(self.guarded_op(op));
         self.confirm = Some(Confirm {
             prompt,
+            lost,
             action: PendingAction::Git {
                 desc: desc.into(),
                 run,
             },
         });
+    }
+
+    /// The uncommitted changes, staged then unstaged, each file once: what
+    /// a hard reset or an abort loses.
+    pub(super) fn lost_uncommitted(&self) -> Vec<String> {
+        let Some(s) = &self.snapshot else {
+            return Vec::new();
+        };
+        let staged = s.staged.iter();
+        let unstaged = s
+            .unstaged
+            .iter()
+            .filter(|u| s.staged.iter().all(|fd| fd.path != u.path));
+        lost_files(staged.chain(unstaged))
     }
 
     pub(super) fn stage_at_point(&mut self) {
@@ -140,26 +171,39 @@ impl App {
                 path,
             } => self.confirm_op(
                 format!("Delete untracked {path}?"),
+                vec![path.clone()],
                 format!("delete {path}"),
                 Op::Clean(vec![path]),
             ),
             SectionValue::File {
                 area: DiffArea::Unstaged,
                 path,
-            } => self.confirm_op(
-                format!("Discard changes to {path}?"),
-                format!("discard {path}"),
-                Op::DiscardUnstaged(Pathspec::Paths(vec![path])),
-            ),
+            } => {
+                let lost = self
+                    .buffers
+                    .last()
+                    .and_then(|b| b.find_file(DiffArea::Unstaged, &path));
+                self.confirm_op(
+                    format!("Discard changes to {path}?"),
+                    lost_files(lost),
+                    format!("discard {path}"),
+                    Op::DiscardUnstaged(Pathspec::Paths(vec![path])),
+                )
+            }
             SectionValue::Hunk {
                 area: DiffArea::Unstaged,
                 path,
                 hunk_idx,
             } => {
                 // Whole-hunk only: line-level discard is easy to fat-finger.
-                let Some(patch) = self.buffers.last().and_then(|b| {
+                let Some((patch, lost)) = self.buffers.last().and_then(|b| {
                     let fd = b.find_file(DiffArea::Unstaged, &path)?;
-                    Some(patch::hunk_patch(fd, fd.hunks.get(hunk_idx)?))
+                    let hunk = fd.hunks.get(hunk_idx)?;
+                    let lost = vec![
+                        hunk.header.clone(),
+                        diff::file_stat(&path, diff::count(&hunk.lines)),
+                    ];
+                    Some((patch::hunk_patch(fd, hunk), lost))
                 }) else {
                     return;
                 };
@@ -170,6 +214,7 @@ impl App {
                 };
                 self.confirm_op(
                     format!("Discard this hunk in {path}?"),
+                    lost,
                     format!("discard hunk in {path}"),
                     op,
                 );
@@ -186,15 +231,23 @@ impl App {
                 }
                 self.confirm_op(
                     format!("Delete {} untracked file(s)?", paths.len()),
+                    paths.clone(),
                     "delete untracked files",
                     Op::Clean(paths),
                 );
             }
-            SectionValue::Group(Group::Unstaged) => self.confirm_op(
-                "Discard all unstaged changes?".into(),
-                "discard all unstaged",
-                Op::DiscardUnstaged(Pathspec::All),
-            ),
+            SectionValue::Group(Group::Unstaged) => {
+                let lost = self
+                    .snapshot
+                    .as_ref()
+                    .map(|s| lost_files(s.unstaged.iter()));
+                self.confirm_op(
+                    "Discard all unstaged changes?".into(),
+                    lost.unwrap_or_default(),
+                    "discard all unstaged",
+                    Op::DiscardUnstaged(Pathspec::All),
+                )
+            }
             SectionValue::Group(Group::Staged) => self.discard_staged(),
             SectionValue::File {
                 area: DiffArea::Staged,
@@ -226,8 +279,10 @@ impl App {
             self.message = Some("nothing to discard here".into());
             return;
         }
+        let lost = self.snapshot.as_ref().map(|s| lost_files(s.staged.iter()));
         self.confirm_op(
             "Discard all staged changes?".into(),
+            lost.unwrap_or_default(),
             "discard all staged",
             Op::DiscardStaged(paths),
         );
