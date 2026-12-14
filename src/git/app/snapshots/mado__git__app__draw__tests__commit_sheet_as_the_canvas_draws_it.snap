@@ -2,8 +2,6 @@
 source: src/git/app/draw.rs
 expression: "render_at(&mut app, 110, 34)"
 ---
-" Head      main  fix(render): keep margin column aligned                                                      "
-" Merge     origin/main  ↑2 ↓0                                                                                 "
 " Push      origin/main  ↑2                                                                                    "
 " Tag       v0.1.0  +14                                                                                        "
 "                                                                                                              "
@@ -19,6 +17,8 @@ expression: "render_at(&mut app, 110, 34)"
 "▎         324 │ +    let mut left = vec![mode_pill(t, app.mode())];                                           "
 "▎         325 │ +    left.push(Span::raw(" "));                                                               "
 "▎         326 │ +    left.extend(breadcrumbs(t, &app.panes));                                                 "
+"▎     325 327 │      if let Some(busy) = &app.busy                                                            "
+"▎     326 328 │          left.push(spinner(t, busy));                                                         "
 "──────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " Commit                                                                                              C-g quit "
 "                                                                                                              "

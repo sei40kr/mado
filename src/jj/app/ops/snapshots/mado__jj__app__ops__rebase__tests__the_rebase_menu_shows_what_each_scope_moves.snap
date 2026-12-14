@@ -2,7 +2,6 @@
 source: src/jj/app/ops/rebase.rs
 expression: "render_at(&mut app, 100, 30)"
 ---
-" Working copy  @ kpqxywon 3f2e1a9b  (no description set)                                            "
 " Parent        ◆ zzmnrlox 8d7c6b5a   main  feat: transient menus                                    "
 "                                                                                                    "
 " ▾ Conflicts  1                                                                                     "
@@ -18,6 +17,7 @@ expression: "render_at(&mut app, 100, 30)"
 "▎  ○    ytoqrzxn a7b8c9d0  feat(ui): mode pill and breadcrumbs                       sei40kr     1h "
 "   ×    vruxwmqv e1f2a3b4   conflict  refactor(theme): split roles                   sei40kr     2h "
 "   │ ○  wsmtpqzk 6b5c4d3e   sheet-ui  feat(ui): bottom-sheet transient               sei40kr     3h "
+"   ├─╯                                                                                              "
 "────────────────────────────────────────────────────────────────────────────────────────────────────"
 " Rebase ytoqrzxn                                                                           C-g quit "
 "                                                                                                    "
