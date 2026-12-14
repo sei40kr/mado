@@ -1,0 +1,20 @@
+---
+source: src/git/app/draw.rs
+expression: "render_at(&mut long_status(0, true).0, 64, 16)"
+---
+" Head      main  fix(render): keep margin column aligned        "
+"                                                                "
+" ▾ Unstaged changes  1                                          "
+"   ▾ M  src/ui/render.rs                        +2 −1  ▰▰▰▰▰▰▰▰ "
+"▎      @@ -322,7 +322,8 @@ fn draw_status_bar                   "
+"▎     322 322 │      let base = Style::new().bg(t.bar_bg).fg(   "
+"▎             │ ↪        t.bar_fg).add_modifier(Modifier::BOLD);"
+"▎     323     │ -    let left = vec![title_span(app), Span::raw("
+"▎             │ ↪        " "), breadcrumbs(t, &app.panes)];     "
+"▎         323 │ +    let mut left = vec![mode_pill(t,           "
+"▎             │ ↪        app.mode()), Span::raw(" "),           "
+"▎             │ ↪        breadcrumbs(t, &app.panes,             "
+"▎             │ ↪        app.focused_section())];               "
+"▎         324 │ +    left.push(Span::raw(" "));                 "
+"▎     324 325 │      if let Some(busy) = &app.busy {            "
+" GIT STATUS  Unstaged › render.rs › hunk 1                      "

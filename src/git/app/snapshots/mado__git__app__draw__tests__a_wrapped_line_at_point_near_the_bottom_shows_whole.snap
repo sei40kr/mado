@@ -1,0 +1,20 @@
+---
+source: src/git/app/draw.rs
+expression: screen
+---
+"▎     329 329 │      let v7 = 7;                                "
+"▎     330 330 │      let v8 = 8;                                "
+"▎     331 331 │      let v9 = 9;                                "
+"▎     332 332 │      let v10 = 10;                              "
+"▎     333 333 │      let v11 = 11;                              "
+"▎     334 334 │      let base = Style::new().bg(t.bar_bg).fg(   "
+"▎             │ ↪        t.bar_fg).add_modifier(Modifier::BOLD);"
+"▎     335     │ -    let left = vec![title_span(app), Span::raw("
+"▎             │ ↪        " "), breadcrumbs(t, &app.panes)];     "
+"▎         335 │ +    let mut left = vec![mode_pill(t,           "
+"▎             │ ↪        app.mode()), Span::raw(" "),           "
+"▎             │ ↪        breadcrumbs(t, &app.panes,             "
+"▎             │ ↪        app.focused_section())];               "
+"▎         336 │ +    left.push(Span::raw(" "));                 "
+"▎     336 337 │      if let Some(busy) = &app.busy {            "
+" GIT STATUS  Unstaged › render.rs › hunk 1                      "

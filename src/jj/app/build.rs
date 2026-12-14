@@ -800,6 +800,9 @@ fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) -> Sec
             line.spans.insert(0, Span::styled("    ", indent));
             h.push_body(line);
         }
+        let mut more = diff::continuation(t, hunk.old_start, hunk.new_start, &hunk.lines);
+        more.spans.insert(0, Span::raw("    "));
+        h.continuation = Some(Rc::new(more));
         sec.children.push(h);
     }
     sec

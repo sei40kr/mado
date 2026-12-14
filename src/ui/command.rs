@@ -2,7 +2,8 @@
 //! values, config remaps by name, and the help UI enumerates the table.
 //!
 //! The kernel owns the commands every backend has (`Shared`: motions, folds,
-//! quit, search, help, copy, the process log, the backend switch) under one
+//! quit, search, help, copy, the process log, the backend switch, diff line
+//! wrap) under one
 //! name each, so one `[keys.global]` entry binds them in both backends. Each
 //! backend's command enum embeds them as `Shared(Shared)` beside its own.
 
@@ -72,6 +73,8 @@ pub enum Shared {
     CopyRevision,
     /// Drive the repository through the other backend (`g t`).
     SwitchBackend,
+    /// Wrap diff lines wider than the buffer, or cut them at the edge.
+    ToggleWrap,
 }
 
 pub struct CommandInfo<C> {
@@ -206,6 +209,11 @@ pub const SHARED: &[CommandInfo<Shared>] = &[
         Shared::SwitchBackend,
         "switch-backend",
         "Switch to the other backend, keeping point",
+    ),
+    ci(
+        Shared::ToggleWrap,
+        "wrap",
+        "Wrap long diff lines, or cut them at the edge",
     ),
 ];
 

@@ -21,6 +21,10 @@
 //! guard = "strict"        # "strict" | "warn" | "off"
 //! allow = ["commit"]      # operations opted back in
 //!
+//! [diff]
+//! wrap = false            # cut long diff lines at the edge with a `›`
+//!                         # rather than wrap them (the default)
+//!
 //! [jj]
 //! log_revset = "ancestors(@, 12)"
 //! [jj.keys.op-log]        # status, log, revision, diff, op-log, op-show,
@@ -65,6 +69,9 @@ pub struct Config {
     pub log_revset: Option<String>,
     /// `[git.colocated]`.
     pub guard: Policy,
+    /// `[diff] wrap`: whether diff lines start wrapped rather than cut;
+    /// wrapped when unset.
+    pub wrap: Option<bool>,
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -140,6 +147,21 @@ pub fn parse(table: &Table) -> (Config, Vec<String>) {
                         "keys" => cfg.jj_keys = buffer_keys(value, "jj", &mut w),
                         "log_revset" => cfg.log_revset = string(value, "[jj] log_revset", &mut w),
                         _ => w.push(format!("config: [jj]: unknown setting {sub}")),
+                    }
+                }
+            }
+            "diff" => {
+                let Some(t) = value.as_table() else {
+                    w.push("config: [diff] must be a table".into());
+                    continue;
+                };
+                for (sub, value) in t {
+                    match (sub.as_str(), value.as_bool()) {
+                        ("wrap", Some(on)) => cfg.wrap = Some(on),
+                        ("wrap", None) => {
+                            w.push("config: [diff] wrap must be true or false".into())
+                        }
+                        _ => w.push(format!("config: [diff]: unknown setting {sub}")),
                     }
                 }
             }
@@ -488,6 +510,24 @@ revset = "x"
         theme(&cfg, &mut w);
         assert_eq!(cfg.guard.allow, vec![Guarded::Commit]);
         insta::assert_snapshot!(w.join("\n"));
+    }
+
+    #[test]
+    fn diff_wrap_is_left_to_the_default_unless_the_file_sets_it() {
+        assert_eq!(parsed("").0.wrap, None);
+        let (cfg, w) = parsed("[diff]\nwrap = false\n");
+        assert_eq!(cfg.wrap, Some(false));
+        assert_eq!(w, Vec::<String>::new());
+        let (cfg, mut w) = parsed("[diff]\nwrap = \"yes\"\nwidth = 3\n");
+        assert_eq!(cfg.wrap, None);
+        w.sort();
+        assert_eq!(
+            w,
+            [
+                "config: [diff] wrap must be true or false",
+                "config: [diff]: unknown setting width",
+            ]
+        );
     }
 
     #[test]

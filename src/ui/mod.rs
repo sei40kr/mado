@@ -14,3 +14,4 @@ pub mod sheet;
 pub mod toast;
 pub mod transient;
 pub mod widen;
+pub mod wrap;

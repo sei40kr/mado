@@ -357,21 +357,43 @@ impl<V> Pane<V> {
 
     // ---- viewport --------------------------------------------------------
 
-    /// Clamp the viewport so the cursor stays visible with `scrolloff` margin.
-    pub fn follow(&mut self, height: usize, scrolloff: usize) {
+    /// Clamp the viewport so the line at point stays whole on screen with
+    /// `scrolloff` rows around it. `rows` gives the screen rows a line
+    /// takes (a wrapped diff line takes several); `height` counts rows.
+    pub fn follow(&mut self, height: usize, scrolloff: usize, rows: impl Fn(&FlatLine) -> usize) {
         if height == 0 {
             return;
         }
+        if self.flat.is_empty() {
+            self.top = 0;
+            return;
+        }
+        let rows = |i: usize| self.flat.get(i).map_or(1, &rows);
         let margin = scrolloff.min(height.saturating_sub(1) / 2);
-        let low = self
-            .cursor
-            .saturating_add(margin + 1)
-            .saturating_sub(height);
-        let high = self.cursor.saturating_sub(margin);
-        self.top = self
-            .top
-            .clamp(low.min(high), high)
-            .min(self.flat.len().saturating_sub(height.min(self.flat.len())));
+        // The first top that still shows the cursor's line and `below`
+        // rows after it; the cursor itself when even that is too tall.
+        let lowest = |below: usize| {
+            let (mut top, mut used) = (self.cursor, rows(self.cursor) + below);
+            while top > 0 && used + rows(top - 1) <= height {
+                top -= 1;
+                used += rows(top);
+            }
+            top
+        };
+        let (low, whole) = (lowest(margin), lowest(0));
+        // The last top that keeps `margin` rows above the cursor.
+        let (mut high, mut above) = (self.cursor, 0);
+        while high > 0 && above < margin {
+            high -= 1;
+            above += rows(high);
+        }
+        // The first top that leaves no blank rows under the last line.
+        let (mut end, mut used) = (self.flat.len(), 0);
+        while end > 0 && used + rows(end - 1) <= height {
+            end -= 1;
+            used += rows(end);
+        }
+        self.top = self.top.clamp(low.min(high), high).min(end).max(whole);
     }
 
     // ---- refresh ---------------------------------------------------------
@@ -554,11 +576,66 @@ mod tests {
     fn follow_keeps_cursor_within_margin() {
         let mut pane = Pane::new(root_with(&[("A", 30)]));
         pane.cursor = 25;
-        pane.follow(10, 3);
+        pane.follow(10, 3, |_| 1);
         assert!(pane.top <= 25 - 3 && 25 < pane.top + 10);
         pane.cursor = 2;
-        pane.follow(10, 3);
+        pane.follow(10, 3, |_| 1);
         assert_eq!(pane.top, 0);
+    }
+
+    /// `follow` before lines could take several rows.
+    fn follow_one_row_each(
+        top: usize,
+        cursor: usize,
+        len: usize,
+        height: usize,
+        so: usize,
+    ) -> usize {
+        let margin = so.min(height.saturating_sub(1) / 2);
+        let low = cursor.saturating_add(margin + 1).saturating_sub(height);
+        let high = cursor.saturating_sub(margin);
+        top.clamp(low.min(high), high)
+            .min(len.saturating_sub(height.min(len)))
+    }
+
+    #[test]
+    fn follow_with_one_row_a_line_scrolls_as_before() {
+        for len in [1, 2, 5, 12] {
+            let mut pane = Pane::new(root_with(&[("A", len - 1)]));
+            for (cursor, top, height, so) in (0..len).flat_map(|c| {
+                (0..len).flat_map(move |t| {
+                    (1..8).flat_map(move |h| (0..5).map(move |so| (c, t, h, so)))
+                })
+            }) {
+                pane.cursor = cursor;
+                pane.top = top;
+                pane.follow(height, so, |_| 1);
+                assert_eq!(
+                    pane.top,
+                    follow_one_row_each(top, cursor, len, height, so),
+                    "cursor {cursor} top {top} height {height} scrolloff {so}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn follow_shows_a_tall_line_at_point_whole() {
+        // flat: A A.0 .. A.19, where A.8 takes three rows.
+        let mut pane = Pane::new(root_with(&[("A", 20)]));
+        let rows = |f: &FlatLine| if f.line.to_string() == "A.8" { 3 } else { 1 };
+        pane.cursor = 9; // A.8
+        pane.follow(6, 1, rows);
+        // A.6 and A.7, A.8's three rows, then A.9 as the margin below.
+        assert_eq!(pane.top, 7);
+        // Taller than the screen: its first rows show.
+        pane.follow(2, 1, rows);
+        assert_eq!(pane.top, 9);
+        // The margin above counts rows: A.8's three cover two.
+        pane.cursor = 10; // A.9
+        pane.top = 10;
+        pane.follow(6, 2, rows);
+        assert_eq!(pane.top, 9);
     }
 
     #[test]

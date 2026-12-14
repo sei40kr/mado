@@ -44,6 +44,7 @@ impl App {
             Screen {
                 theme: &self.theme,
                 scrolloff: self.scrolloff,
+                wrap: self.wrap,
                 pill: Pill {
                     backend: "GIT",
                     color: self.theme.pill_git,
@@ -79,11 +80,14 @@ mod tests {
     use std::sync::Arc;
 
     use super::App;
+    use crate::app::AppEvent;
     use crate::git::app::command::{Command, Menu};
     use crate::git::app::tests::{app, goto, recv, status_app};
+    use crate::git::fake::FakeGit;
     use crate::git::types::StatusSnapshot;
     use crate::git::types::{BranchInfo, FileDiff, Hunk, LogEntry, RefDistance, StashInfo};
     use crate::ui::keymap::Keymaps;
+    use crossbeam_channel::Receiver;
 
     fn render(app: &mut App) -> TestBackend {
         render_at(app, 72, 22)
@@ -599,6 +603,106 @@ mod tests {
     #[test]
     fn status_buffer() {
         insta::assert_snapshot!(render(&mut status_app().0));
+    }
+
+    /// The added line of `long_lines`, wider than the screen.
+    const LONG_ADDED: &str = "+    let mut left = vec![mode_pill(t, app.mode()), \
+                              Span::raw(\" \"), breadcrumbs(t, &app.panes, app.focused_section())];";
+
+    /// A hunk with a context, a removed and an added line wider than 64
+    /// columns, after `lead` short context lines.
+    fn long_lines(lead: usize) -> StatusSnapshot {
+        let mut body: Vec<String> = (0..lead).map(|i| format!("     let v{i} = {i};")).collect();
+        body.extend(lines(&[
+            "     let base = Style::new().bg(t.bar_bg).fg(t.bar_fg).add_modifier(Modifier::BOLD);",
+            "-    let left = vec![title_span(app), Span::raw(\" \"), breadcrumbs(t, &app.panes)];",
+            LONG_ADDED,
+            "+    left.push(Span::raw(\" \"));",
+            "     if let Some(busy) = &app.busy {",
+        ]));
+        StatusSnapshot {
+            branch: BranchInfo {
+                head: Some("main".into()),
+                oid: Some("a1b2c3d".into()),
+                ..Default::default()
+            },
+            head_summary: Some("a1b2c3d fix(render): keep margin column aligned".into()),
+            unstaged: Arc::new(vec![file(
+                "src/ui/render.rs",
+                vec![Hunk {
+                    old_start: 322,
+                    new_start: 322,
+                    header: "@@ -322,7 +322,8 @@ fn draw_status_bar".into(),
+                    lines: body,
+                    ..Hunk::default()
+                }],
+            )]),
+            ..Default::default()
+        }
+    }
+
+    /// The status buffer of `long_lines(lead)`, point on the long added
+    /// line, diff lines wrapped or not.
+    fn long_status(lead: usize, wrap: bool) -> (App, Arc<FakeGit>, Receiver<AppEvent>) {
+        let (mut app, fake, rx) = app();
+        fake.set_snapshot(long_lines(lead));
+        app.refresh();
+        let ev = recv(&rx);
+        app.update(ev);
+        app.wrap = wrap;
+        goto(&mut app, "+    let mut left");
+        (app, fake, rx)
+    }
+
+    #[test]
+    fn long_diff_lines_are_cut_with_a_mark_when_wrap_is_off() {
+        insta::assert_snapshot!(render_at(&mut long_status(0, false).0, 64, 16));
+    }
+
+    #[test]
+    fn long_diff_lines_wrap_under_a_hanging_indent_when_wrap_is_on() {
+        insta::assert_snapshot!(render_at(&mut long_status(0, true).0, 64, 16));
+    }
+
+    #[test]
+    fn a_wrapped_line_at_point_near_the_bottom_shows_whole() {
+        let mut app = long_status(12, true).0;
+        let screen = render_at(&mut app, 64, 16);
+        let text: String = screen
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        // The added line's last row, and the scrolloff line under it.
+        assert!(text.contains("focused_section())];"), "{screen}");
+        assert!(text.contains("left.push"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn wrap_leaves_a_screen_without_long_lines_alone() {
+        let (mut app, ..) = status_app();
+        let off = render(&mut app);
+        app.wrap = true;
+        assert_eq!(render(&mut app), off);
+    }
+
+    #[test]
+    fn s_on_a_wrapped_line_stages_the_whole_line() {
+        let (mut app, fake, rx) = long_status(0, true);
+        // Up from the line below lands on the wrapped line, not on a row of it.
+        goto(&mut app, "+    left.push");
+        crate::git::app::tests::keys(&mut app, "k");
+        render_at(&mut app, 64, 16);
+        crate::git::app::tests::keys(&mut app, "s");
+        crate::git::app::tests::settle(&mut app, &rx);
+        let ops = fake.ops();
+        let [crate::git::op::Op::Apply { patch, .. }] = ops.as_slice() else {
+            panic!("expected one apply, got {ops:?}");
+        };
+        assert!(patch.contains(LONG_ADDED), "{patch}");
+        assert!(!patch.contains("+    left.push"), "{patch}");
     }
 
     #[test]

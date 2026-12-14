@@ -44,6 +44,10 @@ pub struct Section<V> {
     /// This section's name in the status bar's breadcrumbs ("Unstaged",
     /// "render.rs", "hunk 1"); `None` leaves it out.
     pub crumb: Option<String>,
+    /// Set on a hunk: what leads a row that continues one of its body
+    /// lines past the right edge (blank line numbers, the rule and `↪`).
+    /// Its width is the column the lines' text starts at.
+    pub continuation: Option<Rc<Line<'static>>>,
 }
 
 impl<V: Default> Section<V> {
@@ -61,6 +65,7 @@ impl<V: Default> Section<V> {
             margin: None,
             fold_marker: false,
             crumb: None,
+            continuation: None,
         }
     }
 }
@@ -80,6 +85,7 @@ impl<V> Section<V> {
             margin: None,
             fold_marker: false,
             crumb: None,
+            continuation: None,
         }
     }
 
@@ -160,6 +166,8 @@ pub struct FlatLine {
     pub fill_bg: Option<Color>,
     /// On a heading that shows a fold marker: whether it is collapsed.
     pub fold: Option<bool>,
+    /// On a hunk's body line: its section's `continuation`.
+    pub continuation: Option<Rc<Line<'static>>>,
 }
 
 impl FlatLine {
@@ -182,6 +190,7 @@ pub fn flatten<V>(root: &Section<V>) -> Vec<FlatLine> {
             margin: None,
             fill_bg: root.body_fill,
             fold: None,
+            continuation: None,
         });
     }
     if !root.body.is_empty() && !root.children.is_empty() && !root.compact {
@@ -206,6 +215,7 @@ fn flatten_into<V>(s: &Section<V>, path: Vec<usize>, out: &mut Vec<FlatLine>) {
         margin: s.margin.clone(),
         fill_bg: None,
         fold: (s.fold_marker && s.is_foldable()).then_some(s.collapsed),
+        continuation: None,
     });
     if s.collapsed {
         for l in &s.folded_body {
@@ -226,6 +236,7 @@ fn flatten_into<V>(s: &Section<V>, path: Vec<usize>, out: &mut Vec<FlatLine>) {
             margin: None,
             fill_bg: None,
             fold: None,
+            continuation: s.continuation.clone(),
         });
     }
     for (i, child) in s.children.iter().enumerate() {
@@ -245,6 +256,7 @@ fn spacer(path: Vec<usize>, id: SectionId) -> FlatLine {
         margin: None,
         fill_bg: None,
         fold: None,
+        continuation: None,
     }
 }
 

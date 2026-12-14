@@ -124,6 +124,8 @@ pub struct Setup {
     pub tx: Sender<AppEvent>,
     pub theme: Theme,
     pub scrolloff: usize,
+    /// `[diff] wrap`: whether diff lines start wrapped.
+    pub wrap: bool,
     /// `wide_symbols`.
     pub wide_symbols: bool,
     pub git_keys: Keymaps<git::app::BufferKind, git::app::command::Command>,
@@ -207,6 +209,7 @@ impl Setup {
                     self.scrolloff,
                 );
                 app.log_revset = self.log_revset.clone();
+                app.wrap = self.wrap;
                 Ok((Backend::Jj(app), watcher))
             }
             Choice::Git => {
@@ -219,6 +222,7 @@ impl Setup {
                     self.theme.clone(),
                     self.scrolloff,
                 );
+                app.wrap = self.wrap;
                 // Without jj on PATH the guard still holds; discards then
                 // fail, since nothing can snapshot first.
                 if self.repo.colocated() {
@@ -323,9 +327,10 @@ impl Session {
             self.set_message(message);
             return;
         }
-        let carry = match &self.backend {
-            Backend::Jj(app) => app.carry(),
-            Backend::Git(app) => app.carry(),
+        // Wrap is a view setting of the session, not of a backend.
+        let (carry, wrap) = match &self.backend {
+            Backend::Jj(app) => (app.carry(), app.wrap),
+            Backend::Git(app) => (app.carry(), app.wrap),
         };
         let (mut backend, watcher) = match self.setup.open(target) {
             Ok(opened) => opened,
@@ -339,10 +344,12 @@ impl Session {
         // sees what git changed.
         match &mut backend {
             Backend::Jj(app) => {
+                app.wrap = wrap;
                 app.land(carry);
                 app.refresh();
             }
             Backend::Git(app) => {
+                app.wrap = wrap;
                 app.land(carry);
                 app.refresh();
             }
@@ -576,6 +583,7 @@ pub(crate) mod tests {
             tx: crossbeam_channel::unbounded().0,
             theme: Theme::default(),
             scrolloff: 3,
+            wrap: false,
             wide_symbols: false,
             git_keys: git::app::command::default_keymaps(),
             jj_keys: jj::app::command::default_keymaps(),
@@ -761,6 +769,15 @@ pub(crate) mod tests {
         assert_eq!(
             git.lookup(git::app::BufferKind::Status, &parse_keys("`").unwrap()),
             Lookup::Unbound
+        );
+        // Wrap has no key until the config binds its name.
+        assert_eq!(
+            jj.lookup(jj::app::BufferKind::Status, &parse_keys("z w").unwrap()),
+            Lookup::Unbound
+        );
+        assert_eq!(
+            git::app::command::Command::by_name("wrap"),
+            Some(git::app::command::Command::Shared(Shared::ToggleWrap))
         );
     }
 }

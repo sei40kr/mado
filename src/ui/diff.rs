@@ -81,9 +81,7 @@ pub fn hunk_lines(
     lines: &[String],
 ) -> Vec<Line<'static>> {
     let words = paired_words(lines);
-    let last_old = old_start as usize + lines.len();
-    let last_new = new_start as usize + lines.len();
-    let w = digits(last_old.max(last_new)).max(3);
+    let w = number_width(old_start, new_start, lines.len());
     let (mut old, mut new) = (old_start as usize, new_start as usize);
     lines
         .iter()
@@ -144,6 +142,23 @@ pub fn hunk_lines(
             Line::from(spans).style(bg(Style::new()))
         })
         .collect()
+}
+
+/// What leads a row that continues a hunk line past the right edge: the
+/// gutter `hunk_lines` gives the same hunk, with the numbers left blank and
+/// `↪` in the sign column.
+pub fn continuation(t: &Theme, old_start: u32, new_start: u32, lines: &[String]) -> Line<'static> {
+    let blank = " ".repeat(number_width(old_start, new_start, lines.len()));
+    Line::from(Span::styled(
+        format!(" {blank} {blank} │ ↪"),
+        Style::new().fg(t.line_number),
+    ))
+}
+
+/// The columns of each line-number column of a hunk of `len` lines.
+fn number_width(old_start: u32, new_start: u32, len: usize) -> usize {
+    let last = old_start.max(new_start) as usize + len;
+    digits(last).max(3)
 }
 
 fn digits(n: usize) -> usize {
@@ -383,6 +398,20 @@ mod tests {
         assert_eq!(lit_text(&out[1]), "old");
         assert_eq!(lit_text(&out[2]), "new");
         assert_eq!(lit_text(&out[3]), "");
+    }
+
+    #[test]
+    fn a_continuation_is_as_wide_as_the_gutter_before_the_text() {
+        let t = Theme::default();
+        // 998 + 2 lines reach four digits.
+        let hunk = lines(&[" ctx", "+new"]);
+        let out = hunk_lines(&t, 998, 998, &hunk);
+        let more = continuation(&t, 998, 998, &hunk);
+        for (line, text) in out.iter().zip(["ctx", "new"]) {
+            let line = line.to_string();
+            assert_eq!(more.width(), line[..line.find(text).unwrap()].width());
+        }
+        assert!(more.to_string().ends_with(" │ ↪"));
     }
 
     #[test]

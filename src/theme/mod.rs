@@ -95,6 +95,7 @@ theme! {
     diff_add_bg:     Color::Reset    => "diff-add-bg",
     diff_remove:     Color::Red      => "diff-remove",
     diff_remove_bg:  Color::Reset    => "diff-remove-bg",
+    diff_cut:        Color::LightRed => "diff-cut",          // the › on a diff line cut at the edge (bold)
     // Chrome
     cursor_bg:       Color::DarkGray => "cursor-bg",
     search_match_bg: Color::Magenta  => "search-match-bg",   // bg of matched text

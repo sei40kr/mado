@@ -215,6 +215,9 @@ pub struct App {
     pub keymaps: Keymaps<BufferKind, Command>,
     pub theme: Theme,
     pub scrolloff: usize,
+    /// Diff lines wider than the buffer go on in rows below (the `wrap`
+    /// command toggles it); otherwise they are cut at the edge.
+    pub wrap: bool,
     pub pending: Vec<KeyPress>,
     pub transient: Option<Box<dyn OpenMenu<TransientAction>>>,
     /// The menu whose action opened the prompt in front, shown dimmed
@@ -274,6 +277,7 @@ impl App {
             keymaps,
             theme,
             scrolloff,
+            wrap: false,
             pending: Vec::new(),
             transient: None,
             behind: None,
@@ -422,6 +426,7 @@ impl App {
             Shared::Copy => self.copy_at_point(),
             Shared::CopyRevision => self.copy_buffer_revision(),
             Shared::SwitchBackend => self.switch_requested = true,
+            Shared::ToggleWrap => self.wrap = !self.wrap,
         }
     }
 
@@ -635,6 +640,16 @@ pub(crate) mod tests {
             fake.ops(),
             vec![crate::git::op::Op::Clean(vec!["notes.txt".into()])]
         );
+    }
+
+    #[test]
+    fn the_wrap_command_toggles_wrap() {
+        let (mut app, ..) = status_app();
+        let wrap = Command::Shared(crate::ui::command::Shared::ToggleWrap);
+        app.dispatch(wrap);
+        assert!(app.wrap);
+        app.dispatch(wrap);
+        assert!(!app.wrap);
     }
 
     #[test]

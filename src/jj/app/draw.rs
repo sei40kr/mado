@@ -147,6 +147,7 @@ impl App {
             Screen {
                 theme: &self.theme,
                 scrolloff: self.scrolloff,
+                wrap: self.wrap,
                 pill: Pill {
                     backend: "JJ",
                     color: self.theme.pill_jj,
@@ -438,6 +439,29 @@ pub(crate) mod tests {
         pane.toggle_at_cursor();
         pane.move_cursor(3);
         insta::assert_snapshot!(render_at(&mut app, 100, 24));
+    }
+
+    #[test]
+    fn an_open_file_wraps_its_long_lines() {
+        let mut render_rs = file("src/ui/render.rs", 1, 1);
+        render_rs.is_new = false;
+        render_rs.is_deleted = false;
+        render_rs.hunks[0].lines = vec![
+            "-    let left = vec![title_span(app), Span::raw(\" \"), breadcrumbs(t, &app.panes)];"
+                .into(),
+            "+    let mut left = vec![mode_pill(t, app.mode()), Span::raw(\" \"), \
+             breadcrumbs(t, &app.panes, app.focused_section())];"
+                .into(),
+        ];
+        let mut app = status_app_of(StatusSnapshot {
+            diff: Arc::new(vec![render_rs]),
+            ..canvas_snapshot()
+        });
+        app.wrap = true;
+        let pane = &mut app.buffers[0].pane;
+        pane.seek(|v| matches!(v, SectionValue::File { .. }));
+        pane.toggle_at_cursor();
+        insta::assert_snapshot!(render_at(&mut app, 64, 24));
     }
 
     #[test]

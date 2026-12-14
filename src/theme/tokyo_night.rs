@@ -72,6 +72,7 @@ pub(super) fn build() -> Theme {
         diff_add_bg: rgb(0x1c2f36),
         diff_remove: rgb(0xc65e72),
         diff_remove_bg: rgb(0x33212d),
+        diff_cut: orange,
         // Chrome
         cursor_bg: hl_line,
         search_match_bg: rgb(0x3d5a66),

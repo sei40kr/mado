@@ -124,6 +124,7 @@ fn main() -> Result<()> {
         tx,
         theme,
         scrolloff: cfg.scrolloff.unwrap_or(3),
+        wrap: cfg.wrap.unwrap_or(true),
         wide_symbols: cfg.wide_symbols,
         git_keys,
         jj_keys,

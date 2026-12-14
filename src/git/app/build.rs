@@ -451,6 +451,8 @@ fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) -> Sec
         for line in hunk_lines(t, hunk.old_start, hunk.new_start, &hunk.lines) {
             h.push_body(indented(line, 4));
         }
+        let more = diff::continuation(t, hunk.old_start, hunk.new_start, &hunk.lines);
+        h.continuation = Some(Rc::new(indented(more, 4)));
         sec.children.push(h);
     }
     sec

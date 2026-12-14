@@ -21,6 +21,7 @@ use crate::ui::pane::Pane;
 pub use crate::ui::sheet::SheetGroup;
 use crate::ui::sheet::{self, Sheet, command_line, key_hint, layout_groups};
 use crate::ui::transient::{Gate, OpenMenu};
+use crate::ui::wrap;
 
 /// The prompt of the buffer-search input; the bottom bar names its mode
 /// SEARCH.
@@ -41,6 +42,9 @@ pub struct Pill<'a> {
 pub struct Screen<'a, V, A> {
     pub theme: &'a Theme,
     pub scrolloff: usize,
+    /// Diff lines wider than the buffer go on in rows below; otherwise
+    /// they are cut at the edge.
+    pub wrap: bool,
     pub pill: Pill<'a>,
     /// The pane of the buffer in front.
     pub pane: Option<&'a mut Pane<V>>,
@@ -409,33 +413,59 @@ fn draw_pane<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
     let Some(pane) = s.pane.as_deref_mut() else {
         return;
     };
-    pane.follow(area.height as usize, s.scrolloff);
-    let top = pane.top;
-    let end = (top + area.height as usize).min(pane.flat.len());
-    let cursor = pane.cursor;
     // Column 0 is the gutter; the content gets the rest.
     let width = area.width.saturating_sub(1);
+    let wrap = s.wrap;
+    pane.follow(area.height as usize, s.scrolloff, |fl| {
+        match &fl.continuation {
+            Some(more) if wrap => wrap::row_count(&sanitize_line(&fl.line), more, width as usize),
+            _ => 1,
+        }
+    });
+    let top = pane.top;
+    let cursor = pane.cursor;
     let g = t.glyphs;
+    let cut = Span::styled("›", Style::new().fg(t.diff_cut).bold());
 
-    let lines: Vec<Line> = (top..end)
-        .map(|i| {
-            let fl = &pane.flat[i];
-            let mut sanitized = sanitize_line(&fl.line);
-            if let Some(collapsed) = fl.fold {
-                let marker = if collapsed {
-                    g.fold_closed
-                } else {
-                    g.fold_open
-                };
-                sanitized = with_marker(sanitized, marker);
-            }
-            let mut content = match &fl.margin {
-                Some(m) => with_margin(&sanitized, &sanitize_line(m), width),
-                None => sanitized,
+    let mut lines: Vec<Line> = Vec::new();
+    for i in top..pane.flat.len() {
+        if lines.len() >= area.height as usize {
+            break;
+        }
+        let fl = &pane.flat[i];
+        let mut sanitized = sanitize_line(&fl.line);
+        if let Some(collapsed) = fl.fold {
+            let marker = if collapsed {
+                g.fold_closed
+            } else {
+                g.fold_open
             };
+            sanitized = with_marker(sanitized, marker);
+        }
+        let content = match &fl.margin {
+            Some(m) => with_margin(&sanitized, &sanitize_line(m), width),
+            None => sanitized,
+        };
+        let rows = match &fl.continuation {
+            Some(more) => wrap::layout(&content, more, width as usize, wrap, cut.clone()),
+            None => vec![content],
+        };
+        // A line with an image graph has its own marker for the commit, so
+        // the section gutter stays blank beside it.
+        let graph = fl
+            .line
+            .spans
+            .iter()
+            .any(|s| s.content.starts_with(PLACEHOLDER));
+        let gutter = if in_section_at_point(pane, i) && !graph {
+            Span::styled(g.gutter.to_string(), Style::new().fg(t.gutter_section))
+        } else {
+            Span::raw(" ")
+        };
+        for mut content in rows {
             // A line styled as a whole (a diff line, a band) extends its
-            // background to the edge, like Emacs's `:extend t`; a span's own
-            // background, such as a chip's, stays its own.
+            // background to the edge, like Emacs's `:extend t`; a span's
+            // own background, such as a chip's, stays its own.
             let style = fl.line.style;
             for span in &mut content.spans {
                 span.style = style.patch(span.style);
@@ -444,23 +474,13 @@ fn draw_pane<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
             if let Some(bg) = fill {
                 content = fill_background(content, bg, width);
             }
-            // A line with an image graph has its own marker for the commit,
-            // so the section gutter stays blank beside it.
-            let graph = fl
-                .line
-                .spans
-                .iter()
-                .any(|s| s.content.starts_with(PLACEHOLDER));
-            let gutter = if in_section_at_point(pane, i) && !graph {
-                Span::styled(g.gutter.to_string(), Style::new().fg(t.gutter_section))
-            } else {
-                Span::raw(" ")
-            };
-            let mut line = Line::from(gutter);
+            let mut line = Line::from(gutter.clone());
             line.spans.extend(content.spans);
             if i == cursor {
                 line = highlight(&line, cursor_bg, area.width);
             }
+            // shortcut: a match that crosses a wrapped row's end is not
+            // lit; light the logical line before layout if it matters.
             if let Some(q) = query {
                 let style = if i == cursor {
                     current_style
@@ -469,9 +489,9 @@ fn draw_pane<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
                 };
                 line = highlight_query(line, q, style);
             }
-            line
-        })
-        .collect();
+            lines.push(line);
+        }
+    }
     f.render_widget(Paragraph::new(Text::from(lines)), area);
 
     if let Some(q) = query
@@ -1138,6 +1158,7 @@ mod tests {
             Screen {
                 theme: t,
                 scrolloff: 0,
+                wrap: false,
                 pill: Pill {
                     backend: "GIT",
                     color: t.pill_git,

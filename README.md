@@ -102,9 +102,13 @@ diff-add = "green"
 
 [keys.global]            # commands both backends have
 "g R" = "refresh"
+"z w" = "wrap"           # wrap long diff lines or cut them; no key by default
 
 [git.keys.status]        # git only, in the status buffer
 "X" = "discard"
+
+[diff]
+wrap = false             # cut long diff lines at the edge with › (default true: wrap them)
 
 [git.colocated]          # the guard
 guard = "warn"           # "strict" (default) | "warn" | "off"
