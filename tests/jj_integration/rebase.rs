@@ -1,5 +1,13 @@
+use std::sync::Arc;
+
+use mado::app::AppEvent;
 use mado::jj::Jj;
+use mado::jj::app::section::SectionValue;
+use mado::jj::app::{App, command::default_keymaps};
 use mado::jj::op::{EmptiedCommits, Rebase, RebaseKind};
+use mado::jj::types::OpLogRow;
+use mado::theme::Theme;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::common::{Repo, rev};
 
@@ -118,4 +126,82 @@ fn the_command_line_is_the_one_rebase_runs() {
         emptied: EmptiedCommits::Skip,
     });
     assert_eq!(line, "jj rebase -s b -d main@origin --skip-emptied");
+}
+
+/// Feed the next worker event back, as the main loop would.
+fn settle(app: &mut App, rx: &crossbeam_channel::Receiver<AppEvent>) {
+    match rx.recv().unwrap() {
+        AppEvent::Jj(event) => app.update(event),
+        other => panic!("expected a jj event, got {other:?}"),
+    }
+}
+
+#[test]
+fn every_destination_the_picker_offers_for_with_descendants_is_accepted() {
+    let mut repo = forked(Repo::init());
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let cli = Arc::new(repo.cli());
+    let mut app = App::new(cli.clone(), tx, default_keymaps(), Theme::default(), 3);
+    app.refresh();
+    settle(&mut app, &rx);
+    let b = repo.show("b", "change_id.shortest(8)");
+    let pane = &mut app.buffers.last_mut().unwrap().pane;
+    assert!(pane.seek(
+        |v| matches!(v, SectionValue::Revision { change_id, .. } if change_id.as_str() == b)
+    ));
+    // `r` opens the Rebase menu, which reads what -s moves; `s` picks it.
+    app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+    settle(&mut app, &rx);
+    app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+    let offered: Vec<String> = app
+        .input
+        .as_ref()
+        .unwrap()
+        .state
+        .candidates
+        .iter()
+        .map(|c| c.value.clone())
+        .collect();
+    for refused in [
+        "b",
+        "c",
+        b.as_str(),
+        &repo.show("c", "change_id.shortest(8)"),
+    ] {
+        assert!(
+            !offered.iter().any(|o| o == refused),
+            "{refused} offered: {offered:?}"
+        );
+    }
+    assert!(offered.iter().any(|o| o == "d"), "{offered:?}");
+
+    let op = cli
+        .op_log()
+        .unwrap()
+        .into_iter()
+        .find_map(|r| match r {
+            OpLogRow::Op(op) if op.is_current => Some(op.id),
+            _ => None,
+        })
+        .unwrap();
+    // Names of one commit get one try: jj rewrites a commit to the same id,
+    // which it refuses to create twice.
+    let mut tried = Vec::new();
+    for dest in offered {
+        let commit = repo.show(&dest, "commit_id");
+        if tried.contains(&commit) {
+            continue;
+        }
+        tried.push(commit);
+        let out = cli
+            .rebase(&Rebase {
+                kind: RebaseKind::WithDescendants,
+                rev: rev("b"),
+                onto: rev(&dest),
+                emptied: EmptiedCommits::Keep,
+            })
+            .unwrap();
+        assert!(out.ok(), "-s b -o {dest}: {}", out.output);
+        repo = repo.jj(&["op", "restore", op.as_str()]);
+    }
 }

@@ -25,7 +25,8 @@ use super::super::{App, BufferKind, Event, Input};
 const NEAR: usize = 2;
 
 /// What the Rebase menu shows moving: the revisions near the one at point,
-/// and which of them `-s` and `-b` take along (`None` while read).
+/// which of them `-b` takes along, and every revision `-s` does (`None`
+/// while read).
 #[derive(Debug, Default)]
 pub struct Moves {
     pub rows: Vec<RevEntry>,
@@ -53,7 +54,7 @@ impl App {
                 emptied,
             }))
         };
-        let input = Input::picker("Onto", self.destinations(&rev), move |app, dest| {
+        let input = Input::picker("Onto", self.destinations(kind, &rev), move |app, dest| {
             let Some(onto) = app.accept(Revset::parse(&dest)) else {
                 return;
             };
@@ -76,9 +77,27 @@ impl App {
     }
 
     /// Where `source` can go: bookmarks, the revisions in view and tags,
-    /// each described by the revision it names when that is in view.
-    fn destinations(&self, source: &Revset) -> Vec<Candidate> {
+    /// each described by the revision it names when that is in view. Those
+    /// jj refuses are left out: `source` itself, and its descendants for
+    /// `-s`.
+    fn destinations(&self, kind: RebaseKind, source: &Revset) -> Vec<Candidate> {
         let t = &self.theme;
+        // shortcut: a scope chosen before the menu's read lands, or a bookmark
+        // or tag out of view, still offers descendants; jj then refuses it.
+        let descendants = match kind {
+            RebaseKind::WithDescendants => self
+                .moves
+                .as_ref()
+                .and_then(|m| m.with_descendants.as_ref()),
+            _ => None,
+        };
+        let refused = |e: &RevEntry| {
+            e.change_id.as_str() == source.as_str()
+                || descendants.is_some_and(|ids| {
+                    ids.iter()
+                        .any(|id| id.as_str().starts_with(e.commit_id.as_str()))
+                })
+        };
         let mut revs = self.revisions_in_view();
         if let Some(s) = &self.snapshot {
             revs.extend(s.working_copy.iter().chain(&s.parents).cloned());
@@ -90,11 +109,13 @@ impl App {
         let mut out = Vec::new();
         for b in bookmarks {
             let at = revs.iter().find(|e| e.bookmarks.contains(b));
-            out.push(destination(t, b.to_string(), "Bookmarks", at, true));
+            if !at.is_some_and(refused) {
+                out.push(destination(t, b.to_string(), "Bookmarks", at, true));
+            }
         }
         let mut seen = Vec::new();
         for e in &revs {
-            if e.change_id.as_str() == source.as_str() || seen.contains(&&e.commit_id) {
+            if refused(e) || seen.contains(&&e.commit_id) {
                 continue;
             }
             seen.push(&e.commit_id);
@@ -105,7 +126,9 @@ impl App {
             let at = revs
                 .iter()
                 .find(|e| e.tags.split(' ').any(|n| n == tag.as_str()));
-            out.push(destination(t, tag.to_string(), "Tags", at, true));
+            if !at.is_some_and(refused) {
+                out.push(destination(t, tag.to_string(), "Tags", at, true));
+            }
         }
         out
     }
@@ -125,9 +148,10 @@ impl App {
         .collect()
     }
 
-    /// Take the revisions near point and read which of them `-s` and `-b`
-    /// would move. `-b` moves the branch relative to its destination, which
-    /// is not picked yet: trunk() stands in for it.
+    /// Take the revisions near point and read which of them `-b` would
+    /// move, and every revision `-s` would: all of them are destinations it
+    /// refuses. `-b` moves the branch relative to its destination, which is
+    /// not picked yet: trunk() stands in for it.
     pub(super) fn load_moves(&mut self) {
         let rows = self.revisions_in_view();
         let at_point = match self.buffers.last().map(|b| b.pane.value_at_cursor()) {
@@ -149,7 +173,9 @@ impl App {
             .map(|e| e.commit_id.to_string())
             .collect::<Vec<_>>()
             .join(" | ");
-        let s = Revset::parse(&format!("({x}::) & ({ids})")).expect("non-blank");
+        // Only a mutable revision can move, and all its descendants are
+        // mutable; the bound keeps an immutable point's read small.
+        let s = Revset::parse(&format!("({x}::) & mutable()")).expect("non-blank");
         let b = Revset::parse(&format!("(trunk()..{x}):: & ({ids})")).expect("non-blank");
         self.moves = Some(Box::new(Moves {
             rows: near,
@@ -395,7 +421,7 @@ mod tests {
         assert_eq!(
             fake.calls(),
             [
-                Call::CommitIds(Revset::parse(&format!("(a7b8c9d0::) & {near}")).unwrap()),
+                Call::CommitIds(Revset::parse("(a7b8c9d0::) & mutable()").unwrap()),
                 Call::CommitIds(Revset::parse(&format!("(trunk()..a7b8c9d0):: & {near}")).unwrap()),
             ]
         );
@@ -405,6 +431,41 @@ mod tests {
             branch: ids(&["3f2e1a9b", "a7b8c9d0", "e1f2a3b4"]),
         });
         insta::assert_snapshot!(render_at(&mut app, 100, 30));
+    }
+
+    #[test]
+    fn destinations_leave_out_what_the_scope_refuses() {
+        let (mut app, _fake, rx) = canvas_parts();
+        app.open_transient(Menu::Rebase);
+        let AppEvent::Jj(Event::MovesReady { point, .. }) = rx.recv().unwrap() else {
+            panic!("expected the moves read");
+        };
+        // ytoqrzxn at point; kpqxywon (@) is its child.
+        app.update(Event::MovesReady {
+            point,
+            with_descendants: ids(&["a7b8c9d0", "3f2e1a9b"]),
+            branch: Vec::new(),
+        });
+        let offered = |app: &mut App, kind| {
+            app.rebase_action(kind, EmptiedCommits::Keep);
+            let input = app.input.take().unwrap();
+            input
+                .state
+                .candidates
+                .iter()
+                .filter(|c| c.group.as_deref() == Some("Revisions"))
+                .map(|c| c.value.clone())
+                .collect::<Vec<_>>()
+        };
+        let all_but_point = [
+            "kpqxywon", "vruxwmqv", "wsmtpqzk", "zzmnrlox", "qlnswmto", "rrkuyxpv",
+        ];
+        assert_eq!(offered(&mut app, RebaseKind::Revision), all_but_point);
+        assert_eq!(offered(&mut app, RebaseKind::Branch), all_but_point);
+        assert_eq!(
+            offered(&mut app, RebaseKind::WithDescendants),
+            all_but_point[1..]
+        );
     }
 
     /// The canvas's status buffer with the destination picker open for
