@@ -573,7 +573,7 @@ fn log_margin(t: &Theme, e: &RevEntry) -> Option<Line<'static>> {
     }
     Some(Line::from(vec![
         Span::styled(
-            format!("{:<10.10}", e.author),
+            format!("{:<10.10} ", e.author),
             Style::new().fg(t.log_author),
         ),
         Span::styled(format!("{date:>4}"), Style::new().fg(t.log_date)),
@@ -1028,6 +1028,15 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_full_width_author_stays_apart_from_the_date() {
+        let mut e = rev("abc", "s");
+        e.author = "Robin Hale".into();
+        e.date = "11 months ago".into();
+        let line = log_margin(&Theme::default(), &e).unwrap();
+        assert_eq!(line.to_string(), "Robin Hale 11mo");
+    }
+
+    #[test]
     fn ids_split_into_prefix_and_rest() {
         let t = Theme::default();
         let line = rev_header_line(&t, "Parent", &rev("abc", "s"));
@@ -1064,7 +1073,7 @@ pub(super) mod tests {
             "│"
         );
         let margin = root.children[0].margin.as_ref().unwrap();
-        assert_eq!(margin.to_string(), "Ada         2d");
+        assert_eq!(margin.to_string(), "Ada          2d");
         assert_eq!(root.children[0].crumb.as_deref(), Some("abc"));
     }
 
