@@ -15,6 +15,7 @@ pub mod render;
 pub mod section;
 pub mod sheet;
 pub mod toast;
+pub mod top_bar;
 pub mod transient;
 pub mod widen;
 pub mod wrap;

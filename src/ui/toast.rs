@@ -4,12 +4,15 @@
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use crate::theme::Theme;
+use crate::ui::component::{Component, Handled};
+use crate::ui::keymap::KeyPress;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -134,52 +137,60 @@ impl Toasts {
     pub fn expire(&mut self, now: Instant) {
         self.0.retain(|t| t.until.is_none_or(|until| until > now));
     }
+}
 
-    /// ESC: drop them all.
-    pub fn dismiss(&mut self) {
+impl Component for Toasts {
+    type Msg = ();
+
+    /// ESC drops them all.
+    fn handle_key(&mut self, key: &KeyPress) -> Handled<()> {
+        if key.code != KeyCode::Esc || self.0.is_empty() {
+            return Handled::Ignored;
+        }
         self.0.clear();
+        Handled::Consumed
     }
 
-    /// How long until the next one leaves, if any will.
-    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+    /// When the next one leaves, if any will.
+    fn next_frame(&self, now: Instant) -> Option<Duration> {
         self.0
             .iter()
             .filter_map(|t| t.until)
             .min()
             .map(|until| until.saturating_duration_since(now))
     }
-}
 
-/// Stack the toasts in the top-right corner of `area`, newest on top and
-/// the older ones dimmed.
-pub fn draw(f: &mut Frame, area: Rect, t: &Theme, toasts: &Toasts) {
-    let max_width = (area.width as usize * 3 / 4).max(20);
-    let mut y = area.y;
-    for (i, toast) in toasts.0.iter().rev().enumerate() {
-        let (fg, bg) = colors(t, toast.tone);
-        let content = toast.lines.iter().map(Line::width).max().unwrap_or(0);
-        let width = (content + 4).min(max_width).min(area.width as usize) as u16;
-        let height = toast.lines.len() as u16 + 2;
-        if y + height > area.y + area.height {
-            break;
+    /// Stacked in the top-right corner of `area`, newest on top and the
+    /// older ones dimmed.
+    fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
+        let max_width = (area.width as usize * 3 / 4).max(20);
+        let mut y = area.y;
+        for (i, toast) in self.0.iter().rev().enumerate() {
+            let (fg, bg) = colors(t, toast.tone);
+            let content = toast.lines.iter().map(Line::width).max().unwrap_or(0);
+            let width = (content + 4).min(max_width).min(area.width as usize) as u16;
+            let height = toast.lines.len() as u16 + 2;
+            if y + height > area.y + area.height {
+                break;
+            }
+            let rect = Rect::new(area.x + area.width - width, y, width, height);
+            let mut style = Style::new().fg(fg).bg(bg);
+            if i > 0 {
+                style = style.add_modifier(Modifier::DIM);
+            }
+            f.render_widget(Clear, rect);
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(style)
+                .style(style);
+            f.render_widget(
+                Paragraph::new(toast.lines.clone())
+                    .style(style)
+                    .block(block.padding(ratatui::widgets::Padding::horizontal(1))),
+                rect,
+            );
+            y += height;
         }
-        let rect = Rect::new(area.x + area.width - width, y, width, height);
-        let mut style = Style::new().fg(fg).bg(bg);
-        if i > 0 {
-            style = style.add_modifier(Modifier::DIM);
-        }
-        f.render_widget(Clear, rect);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(style)
-            .style(style);
-        f.render_widget(
-            Paragraph::new(toast.lines.clone())
-                .style(style)
-                .block(block.padding(ratatui::widgets::Padding::horizontal(1))),
-            rect,
-        );
-        y += height;
     }
 }
 
@@ -194,6 +205,8 @@ fn colors(t: &Theme, tone: Tone) -> (Color, Color) {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::crossterm::event::KeyModifiers;
+
     use super::*;
 
     #[test]
@@ -241,11 +254,11 @@ mod tests {
         toasts.push(Toast::sticky(Tone::Error, vec![]));
         toasts.push(Toast::line(Tone::Info, "hi"));
         let now = Instant::now();
-        assert!(toasts.next_expiry(now).unwrap() <= Duration::from_secs(3));
+        assert!(toasts.next_frame(now).unwrap() <= Duration::from_secs(3));
         toasts.expire(now + Duration::from_secs(4));
         assert_eq!(toasts.iter().count(), 1);
-        assert_eq!(toasts.next_expiry(now), None);
-        toasts.dismiss();
+        assert_eq!(toasts.next_frame(now), None);
+        toasts.handle_key(&KeyPress::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(toasts.is_empty());
     }
 }

@@ -10,7 +10,7 @@ use crossbeam_channel::Sender;
 use notify_debouncer_mini::Debouncer;
 use notify_debouncer_mini::notify::RecommendedWatcher;
 use ratatui::Frame;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
@@ -24,9 +24,10 @@ use crate::jj::op::{LogQuery, LogScope, Revset};
 use crate::jj::types::{LogRow, RevEntry};
 use crate::theme::Theme;
 use crate::ui::command::Shared;
-use crate::ui::keymap::Keymaps;
-use crate::ui::render::{self, Segment, TopBar};
+use crate::ui::component::{Component, Handled};
+use crate::ui::keymap::{Keymaps, normalize};
 use crate::ui::toast::{Toast, Toasts, Tone};
+use crate::ui::top_bar::{Segment, TopBar};
 use crate::{event, git, jj};
 
 /// Everything the main loop drains: terminal input, the repository
@@ -280,11 +281,9 @@ impl Session {
     /// (a menu, a prompt, a pending key sequence).
     fn on_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Press
-            && key.code == KeyCode::Esc
-            && !self.toasts.is_empty()
             && !self.takes_esc()
+            && matches!(self.toasts.handle_key(&normalize(&key)), Handled::Consumed)
         {
-            self.toasts.dismiss();
             return;
         }
         match &mut self.backend {
@@ -403,7 +402,7 @@ impl Session {
             Backend::Jj(app) => app.busy.is_some(),
             Backend::Git(app) => app.busy.is_some(),
         };
-        let expiry = self.toasts.next_expiry(Instant::now());
+        let expiry = self.toasts.next_frame(Instant::now());
         match (busy, expiry) {
             (true, e) => Some(e.map_or(SPIN, |e| e.min(SPIN))),
             (false, e) => e.map(|e| e.max(Duration::from_millis(10))),
@@ -430,7 +429,7 @@ impl Session {
         let jj_active = matches!(self.backend, Backend::Jj(_));
         let colocated = self.setup.repo.colocated();
         let repo = crate::detect::display_path(self.setup.repo.root());
-        let bar = TopBar {
+        let mut bar = TopBar {
             repo: &repo,
             colocated,
             title,
@@ -454,12 +453,12 @@ impl Session {
                 Backend::Git(_) => None,
             },
         };
-        render::draw_top_bar(f, top, theme, &bar);
+        bar.draw(f, top, theme);
         match &mut self.backend {
             Backend::Jj(app) => app.draw(f, rest),
             Backend::Git(app) => app.draw(f, rest),
         }
-        crate::ui::toast::draw(f, rest, theme, &self.toasts);
+        self.toasts.draw(f, rest, theme);
         if self.setup.wide_symbols {
             crate::ui::widen::widen(f.buffer_mut(), area);
         }
