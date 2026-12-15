@@ -7,9 +7,9 @@ use ratatui::style::Color;
 
 use crate::theme::Theme;
 use crate::ui::component::{Component, Handled};
-use crate::ui::input::{History, Input, InputResult};
+use crate::ui::input::{History, Input, InputResult, InputState};
 use crate::ui::keymap::KeyPress;
-use crate::ui::sheet;
+use crate::ui::sheet::{self, Sheet};
 use crate::ui::transient::Transient;
 
 /// `A` is the app the inputs' callbacks drive; `T` and `K` are the action
@@ -76,10 +76,16 @@ impl<A, T, K> Prompt<A, T, K> {
         self.open.take().map(|o| o.input)
     }
 
-    /// The open input and the menu kept behind it, apart, so the parent can
-    /// show both.
-    pub fn parts(&mut self) -> Option<(&Input<A>, &mut Transient<T, K>)> {
-        self.open.as_mut().map(|o| (&o.input, &mut o.behind))
+    /// The open input's sheet and the menu kept behind it, apart, so the
+    /// parent can show both.
+    pub fn parts(&mut self) -> Option<(InputSheet<'_>, &mut Transient<T, K>)> {
+        let open = self.open.as_mut()?;
+        let sheet = InputSheet {
+            input: &open.input.state,
+            menu: open.behind.menu().map(|m| m.title()),
+            accent: self.accent,
+        };
+        Some((sheet, &mut open.behind))
     }
 
     /// Keep `menu`, whose action has just run, dimmed above the prompt that
@@ -119,13 +125,35 @@ impl<A, T, K> Component for Prompt<A, T, K> {
 
     /// The input's sheet at the bottom of `area`.
     fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
-        let Some(open) = &self.open else {
-            return;
-        };
-        let menu = open.behind.menu().map(|m| m.title());
+        if let Some((mut sheet, _)) = self.parts() {
+            sheet.draw(f, area, t);
+        }
+    }
+}
+
+/// What an open prompt shows: its input's sheet.
+pub struct InputSheet<'a> {
+    pub input: &'a InputState,
+    /// The title of the menu the prompt came from, for one without crumbs.
+    pub menu: Option<&'static str>,
+    /// The backend's colour, which rules a picker's sheet.
+    pub accent: fn(&Theme) -> Color,
+}
+
+impl InputSheet<'_> {
+    /// The sheet in `area`, whose rows bound a picker's list.
+    pub fn sheet(&self, t: &Theme, area: Rect) -> Sheet {
         let accent = (self.accent)(t);
-        let sheet = sheet::input_sheet(t, &open.input.state, menu, accent, area.width, area.height);
-        sheet::draw(f, t, area, sheet);
+        sheet::input_sheet(t, self.input, self.menu, accent, area.width, area.height)
+    }
+}
+
+impl Component for InputSheet<'_> {
+    type Msg = ();
+
+    /// The sheet at the bottom of `area`.
+    fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
+        sheet::draw(f, t, area, self.sheet(t, area));
     }
 }
 
@@ -149,7 +177,7 @@ mod tests {
 
     /// The title of the menu behind the open prompt.
     fn title_behind(prompt: &mut Prompt<(), (), ()>) -> Option<&'static str> {
-        prompt.parts()?.1.menu().map(|m| m.title())
+        prompt.parts()?.0.menu
     }
 
     fn press(prompt: &mut Prompt<(), (), ()>, code: KeyCode) -> Handled<Asked<(), (), ()>> {

@@ -122,13 +122,29 @@ impl Sheet {
     }
 }
 
-/// Draw `sheet` at the bottom of `region`, as tall as it needs and the
-/// region allows, and return the rows it took. A body too tall for the
-/// region shows the part `scroll` reaches, over a line saying how much is
-/// cut and, when it scrolls, how to see the rest.
-pub fn draw(f: &mut Frame, t: &Theme, region: Rect, sheet: Sheet) -> Rect {
-    if region.height < 2 {
-        return Rect::new(region.x, region.y + region.height, region.width, 0);
+/// The rows at the bottom of `region` a sheet `height` rows tall takes:
+/// as many as it needs and the region has, none in fewer than two.
+pub fn rows(region: Rect, height: u16) -> Rect {
+    let height = if region.height < 2 {
+        0
+    } else {
+        height.min(region.height)
+    };
+    Rect::new(
+        region.x,
+        region.y + region.height - height,
+        region.width,
+        height,
+    )
+}
+
+/// Draw `sheet` at the bottom of `region`, in the rows `rows` gives it. A
+/// body too tall for the region shows the part `scroll` reaches, over a
+/// line saying how much is cut and, when it scrolls, how to see the rest.
+pub fn draw(f: &mut Frame, t: &Theme, region: Rect, sheet: Sheet) {
+    let area = rows(region, sheet.height());
+    if area.height == 0 {
+        return;
     }
     let room = region.height as usize - 2;
     let mut body: Vec<Line<'static>> = sheet.body.iter().map(sanitize_line).collect();
@@ -144,13 +160,6 @@ pub fn draw(f: &mut Frame, t: &Theme, region: Rect, sheet: Sheet) -> Rect {
         };
         body.push(Line::from(Span::styled(hint, Style::new().dim())));
     }
-    let height = body.len() as u16 + 2;
-    let area = Rect::new(
-        region.x,
-        region.y + region.height - height,
-        region.width,
-        height,
-    );
     let bg = Style::new().bg(t.sheet_bg);
     f.render_widget(Clear, area);
     let rule = Line::from(Span::styled(
@@ -160,7 +169,6 @@ pub fn draw(f: &mut Frame, t: &Theme, region: Rect, sheet: Sheet) -> Rect {
     let mut lines = vec![rule, title_row(&sheet.title, &sheet.aside, area.width)];
     lines.extend(body.into_iter().map(|l| indent(l, area.width)));
     f.render_widget(Paragraph::new(Text::from(lines)).style(bg), area);
-    area
 }
 
 /// One column of margin on the left, cut to the width.
@@ -262,7 +270,8 @@ pub const PREVIEW_MIN_WIDTH: u16 = 140;
 
 /// The sheet of a prompt or picker. Its title is the flow it belongs to:
 /// its crumbs, else the title of the `menu` it came from and its prompt. A
-/// picker is ruled in `accent`; `height` bounds its list.
+/// picker is ruled in `accent`; `height`, the rows it may take, bounds its
+/// list.
 pub fn input_sheet(
     t: &Theme,
     input: &InputState,
@@ -302,7 +311,7 @@ pub fn input_sheet(
         ]);
         let tail = 2 + usize::from(input.preview.is_some()) * 2;
         let room = (height as usize)
-            .saturating_sub(body.len() + 3 + tail)
+            .saturating_sub(body.len() + 2 + tail)
             .max(3);
         let list_width = if width >= PREVIEW_MIN_WIDTH {
             width as usize * 3 / 5

@@ -530,6 +530,9 @@ pub struct Shown<'a, A: 'static, K> {
     pub extras: MenuExtras,
     /// The backend's colour.
     pub rule: Color,
+    /// Kept above an open prompt for context: keys go to the prompt, so
+    /// it shows its top.
+    pub behind: bool,
 }
 
 impl<A, K> Shown<'_, A, K> {
@@ -573,7 +576,7 @@ impl<A, K> Shown<'_, A, K> {
             title: Line::from(title),
             aside: Line::from(aside),
             body,
-            scroll: Some(menu.scroll()),
+            scroll: (!self.behind).then(|| menu.scroll()),
         })
     }
 }
@@ -661,6 +664,7 @@ mod tests {
             gating: None,
             extras: MenuExtras::default(),
             rule: Color::Reset,
+            behind: false,
         };
         assert!(matches!(
             shown.handle_key(&key('a')),

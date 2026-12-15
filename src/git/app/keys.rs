@@ -64,6 +64,7 @@ impl App {
             gating: guard::gating(self.colocated.as_ref(), self.conflicted()),
             transient: &mut self.transient,
             rule: self.theme.pill_git,
+            behind: false,
         }
         .handle_key(kp);
         let Handled::Emit(asked) = handled else {

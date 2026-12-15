@@ -10,7 +10,9 @@ use crate::jj::app::command::{Command, Menu};
 use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::types::DiffArea;
 use crate::ui::command::{FoldCmd, Shared};
-use crate::ui::render::{self, Pill, Screen};
+use crate::ui::component::Component;
+use crate::ui::render::Screen;
+use crate::ui::status_bar::Pill;
 use crate::ui::transient::Shown;
 
 use super::{App, BufferKind};
@@ -131,11 +133,7 @@ impl App {
         let hints = self.hints();
         let extras = self.rebase_extras().unwrap_or_default();
         let rule = self.theme.pill_jj;
-        let search_line = self
-            .search
-            .over(self.buffers.last_mut().map(|b| &mut b.pane))
-            .sheet(&self.theme);
-        let (input, behind) = self.prompt.parts().unzip();
+        let (prompt, behind) = self.prompt.parts().unzip();
         let transient = match behind {
             Some(behind) if behind.is_open() => behind,
             _ => &mut self.transient,
@@ -145,33 +143,28 @@ impl App {
             gating: None,
             extras,
             rule,
+            behind: false,
         });
-        let pane = self.buffers.last_mut().map(|b| &mut b.pane);
-        render::draw(
-            f,
-            area,
-            Screen {
-                theme: &self.theme,
-                scrolloff: self.scrolloff,
-                wrap: self.wrap,
-                pill: Pill {
-                    backend: "JJ",
-                    color: rule,
-                    buffer: &buffer,
-                },
-                pane,
-                search: self.search.query(),
-                search_line,
-                which_key: self.keys.at(kind).which_key(&self.theme),
-                input: input.map(|i| &i.state),
-                menu,
-                hints,
-                confirm: self.confirm.as_mut(),
-                busy: self.busy.as_deref(),
-                message: self.message.as_deref(),
-                help: self.help.as_mut(),
+        Screen {
+            pill: Pill {
+                backend: "JJ",
+                color: rule,
+                mode: &buffer,
             },
-        );
+            pane: self.buffers.last_mut().map(|b| &mut b.pane),
+            scrolloff: self.scrolloff,
+            wrap: self.wrap,
+            search: &mut self.search,
+            which_key: self.keys.at(kind).which_key(&self.theme),
+            prompt,
+            menu,
+            hints,
+            confirm: self.confirm.as_mut(),
+            busy: self.busy.as_deref(),
+            message: self.message.as_deref(),
+            help: self.help.as_mut(),
+        }
+        .draw(f, area, &self.theme);
     }
 }
 

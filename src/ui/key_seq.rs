@@ -107,9 +107,7 @@ impl<K: Eq + Hash + Copy, C: Command> Component for At<'_, K, C> {
 
     /// The which-key sheet at the bottom of `area`.
     fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
-        if let Some(sheet) = self.which_key(t).sheet(t, area.width) {
-            sheet::draw(f, t, area, sheet);
-        }
+        self.which_key(t).draw(f, area, t);
     }
 }
 
@@ -165,5 +163,16 @@ impl WhichKey<'_> {
             body,
             scroll: None,
         })
+    }
+}
+
+impl Component for WhichKey<'_> {
+    type Msg = ();
+
+    /// The sheet at the bottom of `area`, while a sequence is pending.
+    fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
+        if let Some(sheet) = self.sheet(t, area.width) {
+            sheet::draw(f, t, area, sheet);
+        }
     }
 }

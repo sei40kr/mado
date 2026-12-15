@@ -1,58 +1,45 @@
-//! Drawing: pane lines with the section gutter and the cursor highlight,
-//! the bottom bar with its backend and mode pill, breadcrumbs and the keys
-//! at point, and the overlays (bottom sheets for transients, pickers,
-//! prompts and search; which-key; help). The kernel draws from a `Screen`
-//! the backend hands it each frame.
+//! The screen below the top bar: the buffer in front, the bottom sheets
+//! stacked over its bottom (transients, pickers, prompts, search,
+//! which-key), the bottom bar, and the dialogs over them; and the text
+//! helpers drawing shares.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style, Stylize};
-use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::Paragraph;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
 
 use crate::theme::Theme;
 use crate::ui::component::Component;
 use crate::ui::confirm::Confirm;
-use crate::ui::graph_image::PLACEHOLDER;
 use crate::ui::help::Help;
-use crate::ui::input::{InputMode, InputState};
+use crate::ui::input::InputMode;
 use crate::ui::key_seq::WhichKey;
-use crate::ui::keymap::format_keys;
 use crate::ui::pane::Pane;
-use crate::ui::sheet::{self, Sheet, key_hint};
+use crate::ui::pane_view::PaneView;
+use crate::ui::prompt::InputSheet;
+use crate::ui::search::Search;
+use crate::ui::sheet::{self, Sheet};
+use crate::ui::status_bar::{Pill, StatusBar};
 use crate::ui::transient::Shown;
-use crate::ui::wrap;
-
-/// The bottom bar's pill: the backend's name in its colour, then the mode.
-pub struct Pill<'a> {
-    /// "GIT", "JJ".
-    pub backend: &'a str,
-    pub color: Color,
-    /// The kind of buffer in front ("STATUS", "LOG"); an open transient,
-    /// prompt, search, confirm or help names the mode instead.
-    pub buffer: &'a str,
-}
 
 /// Everything one frame shows, borrowed from the backend's state. `V` is the
 /// backend's section value, `A` and `K` its transient action and menu kind,
 /// `P` what its confirm runs.
 pub struct Screen<'a, V, A: 'static, K, P> {
-    pub theme: &'a Theme,
+    /// The pill's mode is the kind of buffer in front, unless something
+    /// else is.
+    pub pill: Pill<'a>,
+    /// The pane of the buffer in front.
+    pub pane: Option<&'a mut Pane<V>>,
     pub scrolloff: usize,
     /// Diff lines wider than the buffer go on in rows below; otherwise
     /// they are cut at the edge.
     pub wrap: bool,
-    pub pill: Pill<'a>,
-    /// The pane of the buffer in front.
-    pub pane: Option<&'a mut Pane<V>>,
-    /// The active buffer-search query: matches are highlighted and counted.
-    pub search: Option<&'a str>,
-    /// The search line's sheet, while it is open.
-    pub search_line: Option<Sheet>,
+    pub search: &'a mut Search,
     /// Keys typed so far of a multi-key sequence and what may follow.
     pub which_key: WhichKey<'a>,
-    pub input: Option<&'a InputState>,
+    pub prompt: Option<InputSheet<'a>>,
     /// The open menu, or the menu an open prompt came from, which it keeps
     /// dimmed above it.
     pub menu: Option<Shown<'a, A, K>>,
@@ -64,211 +51,186 @@ pub struct Screen<'a, V, A: 'static, K, P> {
     pub help: Option<&'a mut Help>,
 }
 
-/// Draw `s` into `area`, the screen below the top bar.
-pub fn draw<V, A, K, P>(f: &mut Frame, area: Rect, mut s: Screen<V, A, K, P>) {
-    if area.height < 2 {
-        return;
-    }
-    let main = Rect::new(area.x, area.y, area.width, area.height - 1);
-    let bar = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
-    let t = s.theme;
-
-    // The sheets, bottom first, each with whether it is dimmed. The buffer
-    // gets the rows above them, at least one, so the line at point stays in
-    // view; a sheet with too little room is cut or scrolls.
-    let (sheets, dim_buffer) = overlay(&mut s, main);
-    let covered = sheets
-        .iter()
-        .map(|(sheet, _)| sheet.height())
-        .sum::<u16>()
-        .min(main.height.saturating_sub(1));
-    let buffer = Rect::new(main.x, main.y, main.width, main.height - covered);
-    let mut region = Rect::new(main.x, buffer.bottom(), main.width, covered);
-
-    draw_pane(f, &mut s, buffer);
-    draw_status_bar(f, &mut s, bar);
-    let dim = Style::new().add_modifier(Modifier::DIM);
-    if dim_buffer {
-        f.buffer_mut().set_style(buffer, dim);
-    }
-    for (sheet, dimmed) in sheets {
-        let used = sheet::draw(f, t, region, sheet);
-        if dimmed {
-            f.buffer_mut().set_style(used, dim);
-        }
-        region.height = used.y - region.y;
-    }
-    if let Some(confirm) = s.confirm.as_deref_mut() {
-        confirm.draw(f, main, t);
-    }
-    if let Some(help) = s.help {
-        help.draw(f, area, t);
-    }
+/// A bottom sheet the screen stacks over the buffer.
+#[derive(Clone, Copy)]
+enum Layer {
+    Search,
+    Prompt,
+    Menu,
+    WhichKey,
 }
 
-/// The sheets the screen shows over the buffer, bottom first, each with
-/// whether it is dimmed, and whether the buffer is.
-fn overlay<V, A, K, P>(s: &mut Screen<V, A, K, P>, main: Rect) -> (Vec<(Sheet, bool)>, bool) {
-    let t = s.theme;
-    if let Some(line) = &s.search_line {
-        return (vec![(line.clone(), false)], false);
-    }
-    let menu = s.menu.as_ref().and_then(|m| m.sheet(t, main.width));
-    if let Some(input) = s.input {
-        let title = s
-            .menu
-            .as_ref()
-            .and_then(|m| m.transient.menu())
-            .map(|m| m.title());
-        let sheet = sheet::input_sheet(t, input, title, s.pill.color, main.width, main.height);
-        let mut sheets = vec![(sheet, false)];
-        if input.mode == InputMode::Plain
-            && let Some(menu) = menu
-        {
-            // Context only: keys go to the input, so it shows its top.
-            let above = Sheet {
-                scroll: None,
-                ..menu
-            };
-            sheets.push((above, true));
+impl<V, A, K, P> Screen<'_, V, A, K, P> {
+    /// The sheets over the buffer, bottom first, each with whether it is
+    /// dimmed, and whether the buffer is.
+    fn layers(&self) -> (Vec<(Layer, bool)>, bool) {
+        if self.search.is_open() {
+            return (vec![(Layer::Search, false)], false);
         }
-        return (sheets, true);
+        if let Some(prompt) = &self.prompt {
+            let mut layers = vec![(Layer::Prompt, false)];
+            if prompt.input.mode == InputMode::Plain && self.menu.is_some() {
+                layers.push((Layer::Menu, true));
+            }
+            return (layers, true);
+        }
+        if self.menu.is_some() {
+            return (vec![(Layer::Menu, false)], true);
+        }
+        (vec![(Layer::WhichKey, false)], false)
     }
-    if let Some(menu) = menu {
-        return (vec![(menu, false)], true);
-    }
-    let which_key = s.which_key.sheet(t, main.width).into_iter();
-    (which_key.map(|sheet| (sheet, false)).collect(), false)
-}
 
-/// Whether the flat line at `i` belongs to the section at point: inside
-/// it, and not a blank line between sections. Nothing is marked while point
-/// is on the buffer's header or a blank line.
-fn in_section_at_point<V>(pane: &Pane<V>, i: usize) -> bool {
-    let Some(cur) = pane.current() else {
-        return false;
-    };
-    if cur.path.is_empty() || cur.is_spacer() {
-        return false;
+    /// The sheet `layer` would draw in `area`; `None` while it has none.
+    fn sheet(&mut self, layer: Layer, t: &Theme, area: Rect) -> Option<Sheet> {
+        match layer {
+            Layer::Search => self.search.over(self.pane.as_deref_mut()).sheet(t),
+            Layer::Prompt => self.prompt.as_ref().map(|p| p.sheet(t, area)),
+            Layer::Menu => self.menu.as_ref()?.sheet(t, area.width),
+            Layer::WhichKey => self.which_key.sheet(t, area.width),
+        }
     }
-    let line = &pane.flat[i];
-    line.path.starts_with(&cur.path) && !line.is_spacer()
-}
 
-fn draw_pane<V, A, K, P>(f: &mut Frame, s: &mut Screen<V, A, K, P>, area: Rect) {
-    let t = s.theme;
-    let cursor_bg = Style::new().bg(t.cursor_bg);
-    let match_style = Style::new().bg(t.search_match_bg).fg(t.search_match_fg);
-    let current_style = Style::new()
-        .bg(t.search_current_bg)
-        .fg(t.search_current_fg)
-        .add_modifier(Modifier::BOLD);
-    let query = s.search;
-    let Some(pane) = s.pane.as_deref_mut() else {
-        return;
-    };
-    // Column 0 is the gutter; the content gets the rest.
-    let width = area.width.saturating_sub(1);
-    let wrap = s.wrap;
-    pane.follow(area.height as usize, s.scrolloff, |fl| {
-        match &fl.continuation {
-            Some(more) if wrap => wrap::row_count(&sanitize_line(&fl.line), more, width as usize),
-            _ => 1,
+    fn draw_layer(&mut self, layer: Layer, f: &mut Frame, area: Rect, t: &Theme) {
+        match layer {
+            Layer::Search => self.search.over(self.pane.as_deref_mut()).draw(f, area, t),
+            Layer::Prompt => self.prompt.iter_mut().for_each(|p| p.draw(f, area, t)),
+            Layer::Menu => self.menu.iter_mut().for_each(|m| m.draw(f, area, t)),
+            Layer::WhichKey => self.which_key.draw(f, area, t),
         }
-    });
-    let top = pane.top;
-    let cursor = pane.cursor;
-    let g = t.glyphs;
-    let cut = Span::styled("›", Style::new().fg(t.diff_cut).bold());
+    }
 
-    let mut lines: Vec<Line> = Vec::new();
-    for i in top..pane.flat.len() {
-        if lines.len() >= area.height as usize {
-            break;
-        }
-        let fl = &pane.flat[i];
-        let mut sanitized = sanitize_line(&fl.line);
-        if let Some(collapsed) = fl.fold {
-            let marker = if collapsed {
-                g.fold_closed
-            } else {
-                g.fold_open
-            };
-            sanitized = with_marker(sanitized, marker);
-        }
-        let content = match &fl.margin {
-            Some(m) => with_margin(&sanitized, &sanitize_line(m), width),
-            None => sanitized,
-        };
-        let rows = match &fl.continuation {
-            Some(more) => wrap::layout(&content, more, width as usize, wrap, cut.clone()),
-            None => vec![content],
-        };
-        // A line with an image graph has its own marker for the commit, so
-        // the section gutter stays blank beside it.
-        let graph = fl
-            .line
-            .spans
-            .iter()
-            .any(|s| s.content.starts_with(PLACEHOLDER));
-        let gutter = if in_section_at_point(pane, i) && !graph {
-            Span::styled(g.gutter.to_string(), Style::new().fg(t.gutter_section))
+    /// What the pill names after the backend: what is in front.
+    fn mode(&self) -> String {
+        if self.confirm.is_some() {
+            "CONFIRM".into()
+        } else if self.search.is_open() {
+            "SEARCH".into()
+        } else if let Some(prompt) = &self.prompt {
+            match prompt.input.mode {
+                InputMode::Plain => "INPUT".into(),
+                _ => "PICK".into(),
+            }
+        } else if self.help.is_some() {
+            "HELP".into()
+        } else if let Some(menu) = self.menu.as_ref().and_then(|m| m.transient.menu()) {
+            menu.title().to_uppercase()
         } else {
-            Span::raw(" ")
-        };
-        for mut content in rows {
-            // A line styled as a whole (a diff line, a band) extends its
-            // background to the edge, like Emacs's `:extend t`; a span's
-            // own background, such as a chip's, stays its own.
-            let style = fl.line.style;
-            for span in &mut content.spans {
-                span.style = style.patch(span.style);
-            }
-            let fill = fl.fill_bg.or(style.bg);
-            if let Some(bg) = fill {
-                content = fill_background(content, bg, width);
-            }
-            let mut line = Line::from(gutter.clone());
-            line.spans.extend(content.spans);
-            if i == cursor {
-                line = highlight(&line, cursor_bg, area.width);
-            }
-            // shortcut: a match that crosses a wrapped row's end is not
-            // lit; light the logical line before layout if it matters.
-            if let Some(q) = query {
-                let style = if i == cursor {
-                    current_style
-                } else {
-                    match_style
-                };
-                line = highlight_query(line, q, style);
-            }
-            lines.push(line);
+            self.pill.mode.to_string()
         }
     }
-    f.render_widget(Paragraph::new(Text::from(lines)), area);
 
-    if let Some(q) = query
-        && area.width > 1
-    {
-        let total = pane.flat.len();
-        let matches = pane.matches_cached(q).to_vec();
-        let track = sheet::scroll_track(total, area.height as usize, top, &matches, Some(cursor));
-        sheet::draw_track(f, t, area.x + area.width - 1, area.y, &track);
+    /// The keys of what is in front, and what they do.
+    fn keys(&mut self) -> Vec<(String, String)> {
+        let fixed = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(k, w)| (k.to_string(), w.to_string()))
+                .collect()
+        };
+        match &self.prompt {
+            _ if self.confirm.is_some() => self.confirm.iter().flat_map(|c| c.keys()).collect(),
+            _ if self.search.is_open() => {
+                fixed(&[("RET", "confirm, then n/N"), ("ESC", "back to origin")])
+            }
+            Some(p) if p.input.is_picker() => fixed(&[
+                ("C-n/C-p", "move"),
+                ("TAB", "complete"),
+                ("RET", "choose"),
+                ("ESC", "back"),
+            ]),
+            Some(_) => fixed(&[("C-u", "clear"), ("ESC", "cancel"), ("RET", "submit")]),
+            None if self.menu.is_some() => fixed(&[("C-g", "quit")]),
+            _ if self.help.is_some() => fixed(&[("q", "close")]),
+            _ => std::mem::take(&mut self.hints),
+        }
+    }
+
+    /// The active search's query and which of its matches is at point; a
+    /// question's keys take its room.
+    fn count(&mut self) -> Option<String> {
+        if self.search.is_open() || self.prompt.is_some() || self.confirm.is_some() {
+            return None;
+        }
+        let query = self.search.query()?;
+        let pane = self.pane.as_deref_mut()?;
+        let cursor = pane.cursor;
+        let m = pane.matches_cached(query);
+        let at = m
+            .iter()
+            .position(|&i| i == cursor)
+            .map_or("-".to_string(), |i| (i + 1).to_string());
+        Some(format!("/{query} {at}/{}", m.len()))
     }
 }
 
-/// `line` with `marker` and a space after its leading blanks.
-fn with_marker(line: Line<'static>, marker: char) -> Line<'static> {
-    let mut spans = line.spans;
-    let Some(first) = spans.first_mut() else {
-        return Line::from(format!("{marker} "));
-    };
-    let lead = first.content.len() - first.content.trim_start_matches(' ').len();
-    let mut text = first.content.to_string();
-    text.insert_str(lead, &format!("{marker} "));
-    first.content = text.into();
-    Line::from(spans)
+impl<V, A, K, P> Component for Screen<'_, V, A, K, P> {
+    type Msg = ();
+
+    /// Into `area`, the screen below the top bar.
+    fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
+        if area.height < 2 {
+            return;
+        }
+        let main = Rect::new(area.x, area.y, area.width, area.height - 1);
+        let bar = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
+
+        // The sheets stack up from the bottom. The buffer gets the rows
+        // above them, at least one, so the line at point stays in view; a
+        // sheet with too little room is cut or scrolls.
+        let (layers, dim_buffer) = self.layers();
+        if let Some(menu) = &mut self.menu {
+            menu.behind = self.prompt.is_some();
+        }
+        let mut free = Rect::new(main.x, main.y + 1, main.width, main.height - 1);
+        let heights: Vec<u16> = layers
+            .iter()
+            .map(|&(layer, _)| self.sheet(layer, t, free).map_or(0, |s| s.height()))
+            .collect();
+        let covered = heights.iter().sum::<u16>().min(main.height - 1);
+        let buffer = Rect::new(main.x, main.y, main.width, main.height - covered);
+
+        if let Some(pane) = self.pane.as_deref_mut() {
+            PaneView {
+                pane,
+                scrolloff: self.scrolloff,
+                wrap: self.wrap,
+                query: self.search.query(),
+            }
+            .draw(f, buffer, t);
+        }
+        let mode = self.mode();
+        StatusBar {
+            keys: self.keys(),
+            count: self.count(),
+            pill: Pill {
+                mode: &mode,
+                ..self.pill
+            },
+            busy: self.busy,
+            message: self.message,
+            crumbs: self.pane.as_deref().map(Pane::crumbs).unwrap_or_default(),
+            pending: self.which_key.keys,
+        }
+        .draw(f, bar, t);
+        let dim = Style::new().add_modifier(Modifier::DIM);
+        if dim_buffer {
+            f.buffer_mut().set_style(buffer, dim);
+        }
+        for (&(layer, dimmed), height) in layers.iter().zip(heights) {
+            self.draw_layer(layer, f, free, t);
+            let used = sheet::rows(free, height);
+            if dimmed {
+                f.buffer_mut().set_style(used, dim);
+            }
+            free.height -= used.height;
+        }
+        if let Some(confirm) = self.confirm.as_deref_mut() {
+            confirm.draw(f, main, t);
+        }
+        if let Some(help) = self.help.as_deref_mut() {
+            help.draw(f, area, t);
+        }
+    }
 }
 
 /// Columns per tab stop when expanding tabs for display.
@@ -332,51 +294,8 @@ pub(crate) fn sanitize_line(line: &Line<'static>) -> Line<'static> {
     Line::from(spans)
 }
 
-/// One blank column kept at the far right so the margin never touches the edge.
-const MARGIN_RIGHT_GAP: usize = 1;
-/// Minimum blank columns between the content and the margin block.
-const MARGIN_LEFT_GAP: usize = 2;
-/// Below this many content columns the margin is dropped rather than squeezing
-/// the subject into nothing (narrow terminals).
-const MARGIN_MIN_CONTENT: usize = 12;
-
-/// Lay the heading out as two aligned regions: `content` on the left (padded,
-/// and truncated when too long so it never eats into the margin) and the
-/// fixed-width `margin` block flush to the right with a one-column gap. All
-/// arithmetic is in display columns, so full-width glyphs stay aligned.
-fn with_margin(content: &Line<'static>, margin: &Line<'static>, width: u16) -> Line<'static> {
-    let total = width as usize;
-    let mw = margin.width();
-    let reserved = mw + MARGIN_LEFT_GAP + MARGIN_RIGHT_GAP;
-    // No room for the margin — just show the (possibly truncated) content.
-    if total < reserved + MARGIN_MIN_CONTENT {
-        return Line::from(truncate_line(content, total).0);
-    }
-    let content_col = total - reserved;
-    let (mut spans, used) = truncate_line(content, content_col);
-    spans.push(Span::raw(spaces(content_col - used + MARGIN_LEFT_GAP)));
-    spans.extend(margin.spans.iter().cloned());
-    spans.push(Span::raw(spaces(MARGIN_RIGHT_GAP)));
-    Line::from(spans)
-}
-
 pub(crate) fn spaces(n: usize) -> String {
     " ".repeat(n)
-}
-
-/// Extend `line`'s background across the full pane width by appending a
-/// `bg`-colored blank tail (the log header bar). The line's own spans keep
-/// their styles; only the trailing gap is added.
-fn fill_background(line: Line<'static>, bg: Color, width: u16) -> Line<'static> {
-    let used = line.width();
-    let mut spans = line.spans;
-    if (width as usize) > used {
-        spans.push(Span::styled(
-            spaces(width as usize - used),
-            Style::new().bg(bg),
-        ));
-    }
-    Line::from(spans)
 }
 
 /// Truncate a styled line to at most `max` display columns, preserving span
@@ -411,237 +330,6 @@ pub(crate) fn truncate_line(line: &Line<'static>, max: usize) -> (Vec<Span<'stat
     (out, used + 1)
 }
 
-/// Character mask of query matches in `text` (smart-case, non-overlapping).
-/// `None` when nothing matches.
-fn match_mask(text: &str, query: &str) -> Option<Vec<bool>> {
-    if query.is_empty() {
-        return None;
-    }
-    let sensitive = query.chars().any(char::is_uppercase);
-    let norm = |c: char| {
-        if sensitive {
-            c
-        } else {
-            c.to_lowercase().next().unwrap_or(c)
-        }
-    };
-    let t: Vec<char> = text.chars().map(norm).collect();
-    let q: Vec<char> = query.chars().map(norm).collect();
-    if t.len() < q.len() {
-        return None;
-    }
-    let mut mask = vec![false; t.len()];
-    let mut found = false;
-    let mut i = 0;
-    while i + q.len() <= t.len() {
-        if t[i..i + q.len()] == q[..] {
-            mask[i..i + q.len()].fill(true);
-            found = true;
-            i += q.len();
-        } else {
-            i += 1;
-        }
-    }
-    found.then_some(mask)
-}
-
-/// Restyle the matched substrings of a line, splitting spans at match
-/// boundaries so the surrounding styling (diff colors etc.) is preserved.
-fn highlight_query(line: Line<'static>, query: &str, hl: Style) -> Line<'static> {
-    let text = line.to_string();
-    let Some(mask) = match_mask(&text, query) else {
-        return line;
-    };
-    let mut out: Vec<Span> = Vec::new();
-    let mut off = 0usize;
-    for span in &line.spans {
-        let mut seg = String::new();
-        let mut seg_matched = None::<bool>;
-        for (j, c) in span.content.chars().enumerate() {
-            let matched = mask.get(off + j).copied().unwrap_or(false);
-            if seg_matched != Some(matched) {
-                if let Some(m) = seg_matched.take() {
-                    out.push(segment(std::mem::take(&mut seg), span.style, m, hl));
-                }
-                seg_matched = Some(matched);
-            }
-            seg.push(c);
-        }
-        if let Some(m) = seg_matched {
-            out.push(segment(seg, span.style, m, hl));
-        }
-        off += span.content.chars().count();
-    }
-    Line::from(out)
-}
-
-fn segment(s: String, base: Style, matched: bool, hl: Style) -> Span<'static> {
-    Span::styled(s, if matched { base.patch(hl) } else { base })
-}
-
-/// Apply a background highlight, extended to `width` columns, while keeping
-/// per-span foregrounds. An image graph, the marker span after it and
-/// everything left of it (the gutter, an indent) keep theirs: only the text
-/// after the graph is painted.
-fn highlight(line: &Line<'static>, hl: Style, width: u16) -> Line<'static> {
-    let graph_end = line
-        .spans
-        .iter()
-        .rposition(|s| s.content.starts_with(PLACEHOLDER))
-        .map_or(0, |i| i + 2);
-    let mut spans: Vec<Span> = line
-        .spans
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            if i < graph_end {
-                s.clone()
-            } else {
-                Span::styled(s.content.clone(), s.style.patch(hl))
-            }
-        })
-        .collect();
-    let pad = (width as usize).saturating_sub(line.width()).max(1);
-    spans.push(Span::styled(spaces(pad), hl));
-    Line::from(spans)
-}
-
-fn draw_status_bar<V, A, K, P>(f: &mut Frame, s: &mut Screen<V, A, K, P>, area: Rect) {
-    let t = s.theme;
-    let base = Style::new().bg(t.bar_bg).fg(t.bar_fg);
-
-    let mut right: Vec<Span<'static>> = Vec::new();
-    if !s.which_key.keys.is_empty() {
-        right.push(Span::styled(
-            format_keys(s.which_key.keys),
-            Style::new().fg(t.key),
-        ));
-    } else {
-        let fixed = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
-            pairs
-                .iter()
-                .map(|(k, w)| (k.to_string(), w.to_string()))
-                .collect()
-        };
-        let menu = s.menu.as_ref().is_some_and(|m| m.transient.is_open());
-        let hints = match (s.input, menu) {
-            _ if s.confirm.is_some() => s.confirm.iter().flat_map(|c| c.keys()).collect(),
-            _ if s.search_line.is_some() => {
-                fixed(&[("RET", "confirm, then n/N"), ("ESC", "back to origin")])
-            }
-            (Some(i), _) if i.is_picker() => fixed(&[
-                ("C-n/C-p", "move"),
-                ("TAB", "complete"),
-                ("RET", "choose"),
-                ("ESC", "back"),
-            ]),
-            (Some(_), _) => fixed(&[("C-u", "clear"), ("ESC", "cancel"), ("RET", "submit")]),
-            (None, true) => fixed(&[("C-g", "quit")]),
-            _ if s.help.is_some() => fixed(&[("q", "close")]),
-            _ => std::mem::take(&mut s.hints),
-        };
-        // A question's keys take the room the search count would.
-        if let (Some(query), None, None, None) = (s.search, &s.search_line, s.input, &s.confirm)
-            && let Some(pane) = s.pane.as_deref_mut()
-        {
-            let cursor = pane.cursor;
-            let m = pane.matches_cached(query);
-            let at = m
-                .iter()
-                .position(|&i| i == cursor)
-                .map_or("-".to_string(), |i| (i + 1).to_string());
-            right.push(Span::styled(
-                format!("/{query} {at}/{}", m.len()),
-                Style::new().fg(t.message),
-            ));
-        }
-        for (k, what) in hints {
-            if !right.is_empty() {
-                right.push(Span::raw("  "));
-            }
-            right.extend(key_hint(t, &k, &what));
-        }
-    }
-    right.push(Span::raw(" "));
-
-    let mode = mode(s);
-    let mut left: Vec<Span> = vec![
-        Span::styled(
-            format!(" {} {mode} ", s.pill.backend),
-            Style::new().bg(s.pill.color).fg(t.pill_fg).bold(),
-        ),
-        Span::raw(" "),
-    ];
-    if let Some(busy) = s.busy {
-        left.push(Span::styled(
-            format!("{} {busy}", spinner()),
-            Style::new().fg(t.warning),
-        ));
-    } else if let Some(msg) = s.message {
-        left.push(Span::styled(msg.to_string(), Style::new().fg(t.message)));
-    } else if let Some(pane) = s.pane.as_deref() {
-        let crumbs = pane.crumbs();
-        for (i, c) in crumbs.iter().enumerate() {
-            if i + 1 < crumbs.len() {
-                left.push(Span::styled(format!("{c} › "), Style::new().dim()));
-            } else {
-                left.push(Span::raw(c.clone()));
-            }
-        }
-    }
-
-    // The keys give way to the left side, which names the mode.
-    let left = sanitize_line(&Line::from(left));
-    let right = Line::from(right);
-    let room = (area.width as usize).saturating_sub(left.width().min(area.width as usize / 2) + 1);
-    let right_width = if right.width() <= room {
-        right.width()
-    } else {
-        0
-    } as u16;
-    let left_width = area.width - right_width;
-    f.render_widget(
-        Paragraph::new(left).style(base),
-        Rect::new(area.x, area.y, left_width, 1),
-    );
-    if right_width > 0 {
-        f.render_widget(
-            Paragraph::new(right).style(base),
-            Rect::new(area.x + left_width, area.y, right_width, 1),
-        );
-    }
-}
-
-/// The mode the bottom bar's pill names after the backend.
-fn mode<V, A, K, P>(s: &Screen<V, A, K, P>) -> String {
-    if s.confirm.is_some() {
-        "CONFIRM".into()
-    } else if s.search_line.is_some() {
-        "SEARCH".into()
-    } else if let Some(input) = s.input {
-        match input.mode {
-            InputMode::Plain => "INPUT".into(),
-            _ => "PICK".into(),
-        }
-    } else if s.help.is_some() {
-        "HELP".into()
-    } else if let Some(menu) = s.menu.as_ref().and_then(|m| m.transient.menu()) {
-        menu.title().to_uppercase()
-    } else {
-        s.pill.buffer.to_string()
-    }
-}
-
-/// A braille spinner frame; the main loop ticks while something is busy.
-fn spinner() -> char {
-    const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    FRAMES[(ms / 80 % FRAMES.len() as u128) as usize]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,9 +345,11 @@ mod tests {
         use crate::ui::input::{Candidate, Input};
         use crate::ui::key_seq::WhichKey;
         use crate::ui::pane::Pane;
-        use crate::ui::render::{Pill, Screen, draw};
+        use crate::ui::prompt::InputSheet;
+        use crate::ui::render::Screen;
         use crate::ui::search::Search;
         use crate::ui::section::Section;
+        use crate::ui::status_bar::Pill;
         use crate::ui::transient::{
             Group, Item, MenuDef, MenuExtras, Shown, Transient, TransientState,
         };
@@ -709,12 +399,14 @@ mod tests {
             Pane::new(root)
         }
 
-        fn render(width: u16, height: u16, s: Screen<'_, (), (), (), ()>) -> TestBackend {
+        fn render(
+            width: u16,
+            height: u16,
+            t: &Theme,
+            mut s: Screen<'_, (), (), (), ()>,
+        ) -> TestBackend {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            let mut s = Some(s);
-            terminal
-                .draw(|f| draw(f, f.area(), s.take().unwrap()))
-                .unwrap();
+            terminal.draw(|f| s.draw(f, f.area(), t)).unwrap();
             terminal.backend().clone()
         }
 
@@ -736,7 +428,7 @@ mod tests {
             }
             root.compact = true;
             let mut pane = Pane::new(root);
-            let buf = render(40, 6, screen(&t, Some(&mut pane)));
+            let buf = render(40, 6, &t, screen(&t, Some(&mut pane)));
             let cell = |x, y| buf.buffer()[(x, y)].clone();
             // The chip keeps to its own three columns.
             assert_eq!(cell(10, 1).bg, t.badge_bg);
@@ -748,23 +440,21 @@ mod tests {
 
         fn screen<'a>(t: &'a Theme, pane: Option<&'a mut Pane<()>>) -> Screen<'a, (), (), (), ()> {
             Screen {
-                theme: t,
-                scrolloff: 0,
-                wrap: false,
                 pill: Pill {
                     backend: "GIT",
                     color: t.pill_git,
-                    buffer: "STATUS",
+                    mode: "STATUS",
                 },
                 pane,
-                search: None,
-                search_line: None,
+                scrolloff: 0,
+                wrap: false,
+                search: Box::leak(Box::new(Search::new("n/N"))),
                 which_key: WhichKey {
                     keys: &[],
                     entries: Vec::new(),
                     rule: t.pill_git,
                 },
-                input: None,
+                prompt: None,
                 menu: None,
                 hints: vec![("s".into(), "stage".into()), ("?".into(), "help".into())],
                 confirm: None,
@@ -781,6 +471,7 @@ mod tests {
             let shown = render(
                 60,
                 20,
+                &t,
                 Screen {
                     confirm: Some(&mut Confirm {
                         prompt: "Discard all unstaged changes?".into(),
@@ -820,6 +511,7 @@ mod tests {
             insta::assert_snapshot!(render(
                 80,
                 16,
+                &t,
                 Screen {
                     which_key: WhichKey {
                         keys: &pending,
@@ -848,13 +540,12 @@ mod tests {
                 ));
             }
             let t = Theme::default();
-            let line = over.sheet(&t);
             insta::assert_snapshot!(render(
                 60,
                 16,
+                &t,
                 Screen {
-                    search: search.query(),
-                    search_line: line,
+                    search: &mut search,
                     ..screen(&t, Some(&mut p))
                 }
             ));
@@ -875,13 +566,19 @@ mod tests {
             insta::assert_snapshot!(render(
                 72,
                 20,
+                &t,
                 Screen {
-                    input: Some(&input.state),
+                    prompt: Some(InputSheet {
+                        input: &input.state,
+                        menu: Some("Branch"),
+                        accent: |t| t.pill_git,
+                    }),
                     menu: Some(Shown {
                         transient: &mut menu,
                         gating: None,
                         extras: MenuExtras::default(),
                         rule: t.pill_git,
+                        behind: false,
                     }),
                     ..screen(&t, Some(&mut p))
                 }
@@ -934,8 +631,13 @@ mod tests {
             insta::assert_snapshot!(render(
                 80,
                 24,
+                &t,
                 Screen {
-                    input: Some(&input.state),
+                    prompt: Some(InputSheet {
+                        input: &input.state,
+                        menu: None,
+                        accent: |t| t.pill_git,
+                    }),
                     ..screen(&t, Some(&mut p))
                 }
             ));
@@ -950,62 +652,17 @@ mod tests {
             insta::assert_snapshot!(render(
                 150,
                 20,
+                &t,
                 Screen {
-                    input: Some(&input.state),
+                    prompt: Some(InputSheet {
+                        input: &input.state,
+                        menu: None,
+                        accent: |t| t.pill_git,
+                    }),
                     ..screen(&t, Some(&mut p))
                 }
             ));
         }
-    }
-
-    #[test]
-    fn with_margin_places_block_at_fixed_right_column_with_gap() {
-        let content = Line::from("abc".to_string());
-        let margin = Line::from("xy".to_string()); // 2 cols
-        let out = with_margin(&content, &margin, 30);
-        assert_eq!(out.to_string(), "abc                        xy ");
-        assert_eq!(out.width(), 30);
-    }
-
-    #[test]
-    fn with_margin_truncates_content_to_protect_the_column() {
-        let content = Line::from("this subject is definitely far too long to fit".to_string());
-        let margin = Line::from("Ada  2 days ago".to_string()); // 15 cols
-        let out = with_margin(&content, &margin, 40);
-        assert_eq!(out.width(), 40);
-        assert!(out.to_string().contains('…'));
-        assert!(out.to_string().ends_with("Ada  2 days ago "));
-    }
-
-    #[test]
-    fn with_margin_full_width_glyphs_do_not_break_alignment() {
-        // A CJK subject (each glyph 2 cols) must be truncated on a cell
-        // boundary and the total width must stay exactly `width`.
-        let content = Line::from("日本語のコミットメッセージ本文".to_string());
-        let margin = Line::from("著者  2 日前".to_string());
-        let out = with_margin(&content, &margin, 30);
-        assert_eq!(out.width(), 30);
-    }
-
-    #[test]
-    fn fill_background_pads_to_full_width_with_the_bg() {
-        let line = Line::from(Span::styled("Revisions".to_string(), Style::new()));
-        let out = fill_background(line, Theme::default().pill_git, 30);
-        assert_eq!(out.width(), 30);
-        // The appended tail carries the fill background.
-        assert_eq!(
-            out.spans.last().unwrap().style.bg,
-            Some(Theme::default().pill_git)
-        );
-    }
-
-    #[test]
-    fn with_margin_drops_margin_on_a_narrow_viewport() {
-        let content = Line::from("abcdef".to_string());
-        let margin = Line::from("Author  2 days ago".to_string());
-        // width 15 leaves no room for content + margin; margin is dropped.
-        let out = with_margin(&content, &margin, 15);
-        assert_eq!(out.to_string(), "abcdef");
     }
 
     #[test]
@@ -1056,70 +713,5 @@ mod tests {
         let out = sanitize_line(&line);
         assert_eq!(out.to_string(), "plain 日本語 text");
         assert_eq!(out.spans.len(), line.spans.len());
-    }
-
-    #[test]
-    fn match_mask_smart_case_and_multiple() {
-        let mask = match_mask("foo bar foo", "foo").unwrap();
-        let on: Vec<usize> = mask
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| **m)
-            .map(|(i, _)| i)
-            .collect();
-        assert_eq!(on, vec![0, 1, 2, 8, 9, 10]);
-        assert!(match_mask("FOO", "foo").is_some()); // insensitive
-        assert!(match_mask("foo", "FOO").is_none()); // sensitive
-        assert!(match_mask("short", "longer-query").is_none());
-    }
-
-    #[test]
-    fn highlight_query_splits_spans_and_keeps_base_style() {
-        let base = Style::new().fg(Theme::default().success);
-        let line = Line::from(vec![
-            Span::styled("+hello ".to_string(), base),
-            Span::styled("world".to_string(), base),
-        ]);
-        // Match spans the boundary between the two spans.
-        let hl = Style::new().bg(Theme::default().warning);
-        let out = highlight_query(line, "lo wor", hl);
-        assert_eq!(out.to_string(), "+hello world");
-        // Split into: "+hel", "lo ", "wor", "ld".
-        let bgs: Vec<Option<Color>> = out.spans.iter().map(|s| s.style.bg).collect();
-        assert_eq!(
-            bgs,
-            vec![
-                None,
-                Some(Theme::default().warning),
-                Some(Theme::default().warning),
-                None
-            ]
-        );
-        assert!(
-            out.spans
-                .iter()
-                .all(|s| s.style.fg == Some(Theme::default().success))
-        );
-    }
-
-    #[test]
-    fn highlight_query_multibyte_alignment() {
-        let line = Line::from("日本語 diff 行".to_string());
-        let out = highlight_query(line, "diff", Style::new().bg(Theme::default().warning));
-        let hl_text: String = out
-            .spans
-            .iter()
-            .filter(|s| s.style.bg.is_some())
-            .map(|s| s.content.clone())
-            .collect();
-        assert_eq!(hl_text, "diff");
-    }
-
-    #[test]
-    fn highlight_query_without_match_returns_line_unchanged() {
-        let line = Line::from("nothing here".to_string());
-        let out = highlight_query(line, "zzz", Style::new().bg(Theme::default().warning));
-        assert_eq!(out.spans.len(), 1);
-        assert_eq!(out.spans[0].style.bg, None);
     }
 }

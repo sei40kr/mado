@@ -66,6 +66,7 @@ impl App {
             gating: None,
             transient: &mut self.transient,
             rule: self.theme.pill_jj,
+            behind: false,
         }
         .handle_key(kp);
         let Handled::Emit(asked) = handled else {
