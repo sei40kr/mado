@@ -13,10 +13,11 @@ use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::Theme;
-use crate::ui::command::Command;
+use crate::ui::component::Component;
 use crate::ui::graph_image::PLACEHOLDER;
+use crate::ui::help::Help;
 use crate::ui::input::{InputMode, InputState};
-use crate::ui::keymap::{KeyPress, Keymap, format_keys};
+use crate::ui::keymap::{KeyPress, format_keys};
 use crate::ui::pane::Pane;
 pub use crate::ui::sheet::SheetGroup;
 use crate::ui::sheet::{self, Sheet, command_line, key_hint, layout_groups};
@@ -68,9 +69,7 @@ pub struct Screen<'a, V, A> {
     pub confirm: Option<Dialog<'a>>,
     pub busy: Option<&'a str>,
     pub message: Option<&'a str>,
-    /// The help overlay: its lines (see `help_lines`) and the scroll offset,
-    /// which drawing clamps to the content.
-    pub help: Option<(Vec<Line<'static>>, &'a mut usize)>,
+    pub help: Option<&'a mut Help>,
 }
 
 /// A destructive action's question: a dialog in the middle of the screen
@@ -150,7 +149,9 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
     if let Some(dialog) = &s.confirm {
         draw_dialog(f, t, dialog, main);
     }
-    draw_help_if(f, s, area);
+    if let Some(help) = s.help {
+        help.draw(f, area, t);
+    }
 }
 
 /// Lines of what will be lost the dialog lists; past them it counts the
@@ -284,12 +285,6 @@ fn overlay<V, A>(s: &mut Screen<V, A>, main: Rect) -> (Vec<(Sheet, bool)>, bool)
         scroll: None,
     };
     (vec![(sheet, false)], false)
-}
-
-fn draw_help_if<V, A>(f: &mut Frame, s: Screen<V, A>, area: Rect) {
-    if let Some((lines, scroll)) = s.help {
-        draw_help(f, s.theme, lines, scroll, area);
-    }
 }
 
 /// The open menu's sheet: its title (and what it acts on), the guard's
@@ -973,87 +968,6 @@ fn keep_tail(s: &str, width: usize) -> String {
     }
     let kept: String = s.chars().skip(len + 1 - width.max(1)).collect();
     format!("…{kept}")
-}
-
-/// The help overlay's lines: the buffer-local keymap (when there is one)
-/// above the global one, each binding with its command's name and
-/// description.
-pub fn help_lines<C: Command>(
-    t: &Theme,
-    local: Option<&Keymap<C>>,
-    global: &Keymap<C>,
-) -> Vec<Line<'static>> {
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    let mut push_map = |title: &str, bindings: Vec<(String, C)>| {
-        if bindings.is_empty() {
-            return;
-        }
-        lines.push(Line::from(Span::styled(
-            title.to_string(),
-            Style::new().fg(t.menu_title).bold(),
-        )));
-        for (keys, cmd) in bindings {
-            lines.push(Line::from(vec![
-                Span::styled(format!(" {keys:<10}"), Style::new().fg(t.key)),
-                Span::styled(format!("{:<20}", cmd.name()), Style::new().fg(t.command)),
-                Span::raw(cmd.desc().to_string()),
-            ]));
-        }
-        lines.push(Line::default());
-    };
-    if let Some(local) = local {
-        push_map("Buffer keys", local.bindings());
-    }
-    push_map("Global keys", global.bindings());
-    lines.push(Line::from(Span::styled(
-        "j/k scroll · q or ESC to close".to_string(),
-        Style::new().dim(),
-    )));
-    lines
-}
-
-fn draw_help(
-    f: &mut Frame,
-    t: &Theme,
-    lines: Vec<Line<'static>>,
-    scroll: &mut usize,
-    screen: Rect,
-) {
-    let width = screen.width.saturating_sub(6).clamp(20, 76);
-    let height = screen.height.saturating_sub(2).min(lines.len() as u16 + 2);
-    let area = Rect::new(
-        screen.x + (screen.width - width) / 2,
-        screen.y + (screen.height - height) / 2,
-        width,
-        height,
-    );
-
-    // Clamp the scroll so the last content line stays at the bottom edge.
-    let content_height = height.saturating_sub(2) as usize;
-    let max_scroll = lines.len().saturating_sub(content_height);
-    *scroll = (*scroll).min(max_scroll);
-    let title = if max_scroll > 0 {
-        format!(
-            " Help ({}-{}/{}) ",
-            *scroll + 1,
-            (*scroll + content_height).min(lines.len()),
-            lines.len()
-        )
-    } else {
-        " Help ".to_string()
-    };
-
-    f.render_widget(Clear, area);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .border_style(Style::new().fg(t.help_border));
-    f.render_widget(
-        Paragraph::new(Text::from(lines))
-            .block(block)
-            .scroll((*scroll as u16, 0)),
-        area,
-    );
 }
 
 #[cfg(test)]

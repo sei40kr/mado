@@ -2,9 +2,11 @@
 //! trie, transients, the minibuffer and drawing. Never imports a backend.
 
 pub mod command;
+pub mod component;
 pub mod diff;
 pub mod graph;
 pub mod graph_image;
+pub mod help;
 pub mod input;
 pub mod keymap;
 pub mod pane;

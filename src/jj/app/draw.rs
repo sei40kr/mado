@@ -10,7 +10,7 @@ use crate::jj::app::command::{Command, Menu};
 use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::types::DiffArea;
 use crate::ui::command::{FoldCmd, Shared};
-use crate::ui::render::{self, Dialog, Pill, Screen, help_lines};
+use crate::ui::render::{self, Dialog, Pill, Screen};
 
 use super::{App, BufferKind};
 
@@ -124,13 +124,6 @@ impl App {
     }
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
-        let help = self.show_help.then(|| {
-            let local = self
-                .buffers
-                .last()
-                .and_then(|b| self.keymaps.local.get(&b.kind));
-            help_lines(&self.theme, local, &self.keymaps.global)
-        });
         let which_key = if self.pending.is_empty() {
             Vec::new()
         } else {
@@ -169,7 +162,7 @@ impl App {
                 }),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),
-                help: help.map(|lines| (lines, &mut self.help_scroll)),
+                help: self.help.as_mut(),
             },
         );
     }

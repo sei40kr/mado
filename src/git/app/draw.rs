@@ -3,7 +3,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use crate::ui::render::{self, Dialog, MenuExtras, Pill, Screen, help_lines};
+use crate::ui::render::{self, Dialog, MenuExtras, Pill, Screen};
 
 use super::menu::TransientAction;
 use super::{App, BufferKind, guard};
@@ -15,13 +15,6 @@ impl App {
     }
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
-        let help = self.show_help.then(|| {
-            let local = self
-                .buffers
-                .last()
-                .and_then(|b| self.keymaps.local.get(&b.kind));
-            help_lines(&self.theme, local, &self.keymaps.global)
-        });
         let which_key = if self.pending.is_empty() {
             Vec::new()
         } else {
@@ -66,7 +59,7 @@ impl App {
                 }),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),
-                help: help.map(|lines| (lines, &mut self.help_scroll)),
+                help: self.help.as_mut(),
             },
         );
     }

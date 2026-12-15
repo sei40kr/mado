@@ -1,10 +1,11 @@
 //! Key routing: the confirm > input > help > transient > keymap priority
 //! chain.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 
 use crate::jj::app::menu::TransientResult;
 use crate::jj::types::rev_candidates;
+use crate::ui::component::{Component, Handled};
 use crate::ui::input::InputResult;
 use crate::ui::keymap::{KeyPress, Lookup, normalize};
 
@@ -54,24 +55,9 @@ impl App {
             }
             return;
         }
-        if self.show_help {
-            let ctrl = kp.mods.contains(KeyModifiers::CONTROL);
-            match kp.code {
-                KeyCode::Char('q') | KeyCode::Esc | KeyCode::Char('?') => self.show_help = false,
-                KeyCode::Char('j') | KeyCode::Down => self.help_scroll += 1,
-                KeyCode::Char('k') | KeyCode::Up => {
-                    self.help_scroll = self.help_scroll.saturating_sub(1)
-                }
-                KeyCode::Char('d') if ctrl => self.help_scroll += 10,
-                KeyCode::Char('u') if ctrl => {
-                    self.help_scroll = self.help_scroll.saturating_sub(10)
-                }
-                KeyCode::PageDown => self.help_scroll += 10,
-                KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(10),
-                KeyCode::Home | KeyCode::Char('g') => self.help_scroll = 0,
-                // Clamped down to the last line by render.
-                KeyCode::End | KeyCode::Char('G') => self.help_scroll = usize::MAX,
-                _ => {}
+        if let Some(help) = self.help.as_mut() {
+            if let Handled::Emit(()) = help.handle_key(&kp) {
+                self.help = None;
             }
             return;
         }

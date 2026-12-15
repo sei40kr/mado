@@ -43,6 +43,7 @@ use crate::jj::types::{
 use crate::jj::{Jj, JjError, Outcome};
 use crate::theme::Theme;
 use crate::ui::command::{NavCmd, Shared};
+use crate::ui::help::Help;
 use crate::ui::keymap::{KeyPress, Keymaps};
 use crate::ui::pane::Pane;
 use crate::ui::toast::Toast;
@@ -221,9 +222,7 @@ pub struct App {
     pub history: crate::ui::input::History,
     pub input: Option<Input>,
     pub confirm: Option<Confirm>,
-    pub show_help: bool,
-    /// Scroll offset of the help overlay; clamped to the content by render.
-    pub help_scroll: usize,
+    pub help: Option<Help>,
     pub message: Option<String>,
     /// Toasts raised since the session last took them.
     pub toasts: Vec<Toast>,
@@ -278,8 +277,7 @@ impl App {
             history: Default::default(),
             input: None,
             confirm: None,
-            show_help: false,
-            help_scroll: 0,
+            help: None,
             message: None,
             toasts: Vec::new(),
             busy: None,
@@ -309,7 +307,7 @@ impl App {
         self.confirm.is_some()
             || self.input.is_some()
             || self.transient.is_some()
-            || self.show_help
+            || self.help.is_some()
             || !self.pending.is_empty()
     }
 
@@ -442,8 +440,11 @@ impl App {
     }
 
     fn open_help(&mut self) {
-        self.show_help = true;
-        self.help_scroll = 0;
+        let local = self
+            .buffers
+            .last()
+            .and_then(|b| self.keymaps.local.get(&b.kind));
+        self.help = Some(Help::new(&self.theme, local, &self.keymaps.global));
     }
 
     fn quit_or_pop(&mut self) {
