@@ -384,11 +384,12 @@ impl App {
 
     /// The shortest key bound to `cmd` in the buffer in front.
     pub(super) fn key_for(&self, cmd: Command) -> Option<String> {
-        self.keymaps
+        self.keys
+            .keymaps()
             .local
             .get(&self.buffer_kind())
             .and_then(|m| m.keys_for(cmd))
-            .or_else(|| self.keymaps.global.keys_for(cmd))
+            .or_else(|| self.keys.keymaps().global.keys_for(cmd))
     }
 
     /// Whether point is on an added or removed line of the hunk, which the

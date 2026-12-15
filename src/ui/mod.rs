@@ -9,6 +9,7 @@ pub mod graph;
 pub mod graph_image;
 pub mod help;
 pub mod input;
+pub mod key_seq;
 pub mod keymap;
 pub mod pane;
 pub mod render;

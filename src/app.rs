@@ -423,8 +423,8 @@ impl Session {
         let rest = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
         let theme = &self.setup.theme;
         let (title, switch_key) = match &self.backend {
-            Backend::Jj(app) => (app.title(), switch_key(&app.keymaps)),
-            Backend::Git(app) => (app.title(), switch_key(&app.keymaps)),
+            Backend::Jj(app) => (app.title(), switch_key(app.keys.keymaps())),
+            Backend::Git(app) => (app.title(), switch_key(app.keys.keymaps())),
         };
         let jj_active = matches!(self.backend, Backend::Jj(_));
         let colocated = self.setup.repo.colocated();

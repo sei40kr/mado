@@ -48,7 +48,8 @@ use crate::theme::Theme;
 use crate::ui::command::Shared;
 use crate::ui::confirm::Confirm;
 use crate::ui::help::Help;
-use crate::ui::keymap::{KeyPress, Keymaps};
+use crate::ui::key_seq::KeySeq;
+use crate::ui::keymap::Keymaps;
 use crate::ui::pane::Pane;
 use crate::ui::toast::Toast;
 use crate::ui::transient::OpenMenu;
@@ -207,13 +208,12 @@ pub struct App {
     pub git: Arc<dyn Git>,
     pub tx: Sender<AppEvent>,
     pub buffers: Vec<Buffer>,
-    pub keymaps: Keymaps<BufferKind, Command>,
+    pub keys: KeySeq<BufferKind, Command>,
     pub theme: Theme,
     pub scrolloff: usize,
     /// Diff lines wider than the buffer go on in rows below (the `wrap`
     /// command toggles it); otherwise they are cut at the edge.
     pub wrap: bool,
-    pub pending: Vec<KeyPress>,
     pub transient: Option<Box<dyn OpenMenu<TransientAction>>>,
     /// The menu whose action opened the prompt in front, shown dimmed
     /// above it until the flow ends.
@@ -267,11 +267,10 @@ impl App {
             git,
             tx,
             buffers: vec![status],
-            keymaps,
+            keys: KeySeq::new(keymaps, |t| t.pill_git),
             theme,
             scrolloff,
             wrap: false,
-            pending: Vec::new(),
             transient: None,
             behind: None,
             history: Default::default(),
@@ -305,7 +304,7 @@ impl App {
             || self.input.is_some()
             || self.transient.is_some()
             || self.help.is_some()
-            || !self.pending.is_empty()
+            || self.keys.is_pending()
     }
 
     /// Whether a command waits to hand the terminal to git (`run_editor`).
@@ -337,10 +336,6 @@ impl App {
             desc: desc.into(),
             run: Box::new(run),
         });
-    }
-
-    pub fn which_key_candidates(&self) -> Vec<(String, String)> {
-        self.keymaps.candidates(self.buffer_kind(), &self.pending)
     }
 
     fn buffer_kind(&self) -> BufferKind {
@@ -434,8 +429,8 @@ impl App {
         let local = self
             .buffers
             .last()
-            .and_then(|b| self.keymaps.local.get(&b.kind));
-        self.help = Some(Help::new(&self.theme, local, &self.keymaps.global));
+            .and_then(|b| self.keys.keymaps().local.get(&b.kind));
+        self.help = Some(Help::new(&self.theme, local, &self.keys.keymaps().global));
     }
 
     fn pane_mut(&mut self, f: impl FnOnce(&mut Pane<SectionValue>)) {

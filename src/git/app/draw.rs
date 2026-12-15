@@ -15,11 +15,6 @@ impl App {
     }
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
-        let which_key = if self.pending.is_empty() {
-            Vec::new()
-        } else {
-            self.which_key_candidates()
-        };
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
         let buffer = kind.mode_name();
         let conflicted = self.conflicted();
@@ -45,8 +40,7 @@ impl App {
                 },
                 pane,
                 search: self.search.query.as_deref(),
-                pending: &self.pending,
-                which_key,
+                which_key: self.keys.at(kind).which_key(&self.theme),
                 input: self.input.as_ref().map(|i| &i.state),
                 transient: self.transient.as_deref(),
                 behind: self.behind.as_deref().or(self.transient.as_deref()),
@@ -76,6 +70,7 @@ mod tests {
     use crate::git::fake::FakeGit;
     use crate::git::types::StatusSnapshot;
     use crate::git::types::{BranchInfo, FileDiff, Hunk, LogEntry, RefDistance, StashInfo};
+    use crate::ui::key_seq::KeySeq;
     use crate::ui::keymap::Keymaps;
     use crossbeam_channel::Receiver;
 
@@ -583,7 +578,7 @@ mod tests {
             local: Default::default(),
         };
         keymaps.global.bind("C-x s", Command::Stage);
-        app.keymaps = keymaps;
+        app.keys = KeySeq::new(keymaps, |t| t.pill_git);
         fake.set_snapshot(canvas_snapshot());
         canvas_status(&mut app, &rx);
         let hints = app.hints_at_point();

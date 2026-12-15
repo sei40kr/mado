@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Paragraph;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 use crate::theme::Theme;
 use crate::ui::component::Component;
@@ -17,7 +17,8 @@ use crate::ui::confirm::Confirm;
 use crate::ui::graph_image::PLACEHOLDER;
 use crate::ui::help::Help;
 use crate::ui::input::{InputMode, InputState};
-use crate::ui::keymap::{KeyPress, format_keys};
+use crate::ui::key_seq::WhichKey;
+use crate::ui::keymap::format_keys;
 use crate::ui::pane::Pane;
 pub use crate::ui::sheet::SheetGroup;
 use crate::ui::sheet::{self, Sheet, command_line, key_hint, layout_groups};
@@ -52,10 +53,8 @@ pub struct Screen<'a, V, A, P> {
     pub pane: Option<&'a mut Pane<V>>,
     /// The active buffer-search query: matches are highlighted and counted.
     pub search: Option<&'a str>,
-    /// Keys typed so far of a multi-key sequence.
-    pub pending: &'a [KeyPress],
-    /// Continuations of `pending` as (key, command name): the which-key panel.
-    pub which_key: Vec<(String, String)>,
+    /// Keys typed so far of a multi-key sequence and what may follow.
+    pub which_key: WhichKey<'a>,
     pub input: Option<&'a InputState>,
     pub transient: Option<&'a dyn OpenMenu<A>>,
     /// The menu an open prompt came from, kept dimmed above it.
@@ -172,46 +171,8 @@ fn overlay<V, A, P>(s: &mut Screen<V, A, P>, main: Rect) -> (Vec<(Sheet, bool)>,
     if let Some(menu) = s.transient {
         return (vec![(menu_sheet(s, menu, main.width), false)], true);
     }
-    if s.pending.is_empty() || s.which_key.is_empty() {
-        return (Vec::new(), false);
-    }
-    // The keys in columns, filled top to bottom, as many as fit.
-    let entries = std::mem::take(&mut s.which_key);
-    let entry_w = entries
-        .iter()
-        .map(|(_, l)| UnicodeWidthStr::width(l.as_str()))
-        .max()
-        .unwrap_or(0)
-        + 2
-        + 8;
-    let cols = ((main.width as usize).saturating_sub(2) / (entry_w + 4)).max(1);
-    let rows = entries.len().div_ceil(cols).max(1);
-    let groups: Vec<SheetGroup> = entries
-        .chunks(rows)
-        .map(|chunk| SheetGroup {
-            title: Line::default(),
-            lines: chunk
-                .iter()
-                .map(|(k, label)| {
-                    Line::from(vec![
-                        Span::styled(format!("  {k:<6}"), Style::new().fg(t.key)),
-                        Span::raw(label.clone()),
-                    ])
-                })
-                .collect(),
-            wide: false,
-        })
-        .collect();
-    let mut body = layout_groups(&groups, main.width as usize);
-    body.remove(0);
-    let sheet = Sheet {
-        rule: s.pill.color,
-        title: Line::from(Span::styled(format_keys(s.pending), Style::new().fg(t.key))),
-        aside: Line::from(key_hint(t, "ESC", "cancel")),
-        body,
-        scroll: None,
-    };
-    (vec![(sheet, false)], false)
+    let which_key = s.which_key.sheet(t, main.width).into_iter();
+    (which_key.map(|sheet| (sheet, false)).collect(), false)
 }
 
 /// The open menu's sheet: its title (and what it acts on), the guard's
@@ -679,8 +640,11 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
     let base = Style::new().bg(t.bar_bg).fg(t.bar_fg);
 
     let mut right: Vec<Span<'static>> = Vec::new();
-    if !s.pending.is_empty() {
-        right.push(Span::styled(format_keys(s.pending), Style::new().fg(t.key)));
+    if !s.which_key.keys.is_empty() {
+        right.push(Span::styled(
+            format_keys(s.which_key.keys),
+            Style::new().fg(t.key),
+        ));
     } else {
         let fixed = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
             pairs
@@ -817,6 +781,7 @@ mod tests {
         use crate::theme::Theme;
         use crate::ui::confirm::Confirm;
         use crate::ui::input::{Candidate, Input, InputState};
+        use crate::ui::key_seq::WhichKey;
         use crate::ui::pane::Pane;
         use crate::ui::render::{MenuExtras, Pill, SEARCH_PROMPT, Screen, draw};
         use crate::ui::section::Section;
@@ -916,8 +881,11 @@ mod tests {
                 },
                 pane,
                 search: None,
-                pending: &[],
-                which_key: Vec::new(),
+                which_key: WhichKey {
+                    keys: &[],
+                    entries: Vec::new(),
+                    rule: t.pill_git,
+                },
                 input: None,
                 transient: None,
                 behind: None,
@@ -978,11 +946,14 @@ mod tests {
                 80,
                 16,
                 Screen {
-                    pending: &pending,
-                    which_key: keys
-                        .iter()
-                        .map(|(k, l)| (k.to_string(), l.to_string()))
-                        .collect(),
+                    which_key: WhichKey {
+                        keys: &pending,
+                        entries: keys
+                            .iter()
+                            .map(|(k, l)| (k.to_string(), l.to_string()))
+                            .collect(),
+                        rule: t.pill_git,
+                    },
                     ..screen(&t, Some(&mut p))
                 }
             ));

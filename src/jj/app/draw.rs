@@ -44,11 +44,12 @@ impl App {
 
     /// The key bound to `cmd` in a buffer of `kind`.
     pub(super) fn key_in(&self, kind: BufferKind, cmd: Command) -> Option<String> {
-        self.keymaps
+        self.keys
+            .keymaps()
             .local
             .get(&kind)
             .and_then(|m| m.keys_for(cmd))
-            .or_else(|| self.keymaps.global.keys_for(cmd))
+            .or_else(|| self.keys.keymaps().global.keys_for(cmd))
     }
 
     /// What the keys do at point, for the bottom bar.
@@ -124,11 +125,6 @@ impl App {
     }
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
-        let which_key = if self.pending.is_empty() {
-            Vec::new()
-        } else {
-            self.which_key_candidates()
-        };
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
         let buffer = kind.mode_name();
         let hints = self.hints();
@@ -148,8 +144,7 @@ impl App {
                 },
                 pane,
                 search: self.search.query.as_deref(),
-                pending: &self.pending,
-                which_key,
+                which_key: self.keys.at(kind).which_key(&self.theme),
                 input: self.input.as_ref().map(|i| &i.state),
                 transient: self.transient.as_deref(),
                 behind: self.behind.as_deref().or(self.transient.as_deref()),

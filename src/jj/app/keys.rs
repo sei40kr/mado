@@ -8,7 +8,8 @@ use crate::jj::types::rev_candidates;
 use crate::ui::component::{Component, Handled};
 use crate::ui::confirm::Answer;
 use crate::ui::input::InputResult;
-use crate::ui::keymap::{KeyPress, Lookup, normalize};
+use crate::ui::key_seq::Typed;
+use crate::ui::keymap::{KeyPress, normalize};
 
 use super::{App, BufferKind, Input, PendingAction};
 
@@ -101,35 +102,20 @@ impl App {
             return;
         }
 
-        if kp.code == KeyCode::Esc {
-            if !self.pending.is_empty() {
-                self.pending.clear();
-            } else if self.search.query.take().is_some() {
-                self.message = Some("search cleared".into());
-            }
-            return;
-        }
-        self.pending.push(kp);
         let kind = self
             .buffers
             .last()
             .map(|b| b.kind)
             .unwrap_or(BufferKind::Status);
-        match self.keymaps.lookup(kind, &self.pending) {
-            Lookup::Command(cmd) => {
-                self.pending.clear();
-                self.dispatch(cmd);
-            }
-            Lookup::Pending => {}
-            Lookup::Unbound => {
-                if self.pending.len() > 1 {
-                    self.message = Some(format!(
-                        "{} is undefined",
-                        crate::ui::keymap::format_keys(&self.pending)
-                    ));
+        match self.keys.at(kind).handle_key(&kp) {
+            Handled::Emit(Typed::Command(cmd)) => self.dispatch(cmd),
+            Handled::Emit(Typed::Undefined(undefined)) => self.message = Some(undefined),
+            Handled::Ignored if kp.code == KeyCode::Esc => {
+                if self.search.query.take().is_some() {
+                    self.message = Some("search cleared".into());
                 }
-                self.pending.clear();
             }
+            Handled::Ignored | Handled::Consumed => {}
         }
     }
 

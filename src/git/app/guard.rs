@@ -225,7 +225,8 @@ impl App {
             self.toasts
                 .push(blocked_toast(reason, instead(first, reason)));
             let keys = self
-                .keymaps
+                .keys
+                .keymaps()
                 .global
                 .keys_for(Command::Transient(menu))
                 .map(|k| format!("{k}: "))

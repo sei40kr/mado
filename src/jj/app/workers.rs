@@ -201,7 +201,7 @@ impl App {
     /// A toast for a finished mutation; a success names the key that
     /// undoes it.
     fn toast_outcome(&mut self, outcome: &Outcome, took: Duration) {
-        let undo = self.keymaps.global.keys_for(Command::Undo);
+        let undo = self.keys.keymaps().global.keys_for(Command::Undo);
         self.toasts.push(Toast::finished(
             &outcome.cmd,
             outcome.status,
