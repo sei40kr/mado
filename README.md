@@ -123,6 +123,189 @@ log_revset = "ancestors(@, 12)"
 
 The git buffers are `status`, `log`, `revision`, `refs`, `process-log`, and `rebase-todo`. The jj buffers are `status`, `log`, `revision`, `diff`, `op-log`, `op-show`, and `process-log`. [`src/theme/mod.rs`](src/theme/mod.rs) lists the color roles.
 
+## Implementation status
+
+Which features each backend has. Open an area to see its features.
+
+✅ implemented · ❌ not yet · — nothing to compare
+
+<details>
+<summary>Views</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Status buffer | ✅ | ✅ |
+| Recent commits in the status buffer | ✅ | ✅ |
+| Stashes in the status buffer | ✅ | — |
+| Unpushed and unpulled commits in the status buffer | ❌ | — |
+| Log with graph | ✅ | ✅ |
+| Log filters: limit, author, message, revset | ✅ | ✅ |
+| Log limited to paths | ❌ | ❌ |
+| Reflog | ✅ | — |
+| Revision buffer: message, details and diff | ✅ | ✅ |
+| Diff menu over revision ranges and paths | ❌ | ✅ |
+| Word diff | ✅ | ✅ |
+| Change the number of diff context lines | ❌ | ✅ |
+| Wrap or cut long diff lines | ✅ | ✅ |
+| Blame / annotate the lines of a file | ❌ | ❌ |
+| Show a file at a revision, and step to the previous or next revision that touched it | ❌ | ❌ |
+| List of branches or bookmarks, remotes and tags | ✅ | ❌ |
+| Bookmark sync state against each remote | — | ❌ |
+| Evolution log of a revision | — | ✅ |
+| Search | ✅ | ✅ |
+| Process log | ✅ | ✅ |
+| List the bindings in the buffer | ✅ | ✅ |
+| Copy the value or revision at point | ✅ | ✅ |
+
+</details>
+
+<details>
+<summary>Changes</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Stage and unstage a file, hunk or line | ✅ | — |
+| Stage or unstage everything | ✅ | — |
+| Discard the changes at point | ✅ | ✅ |
+| Commit | ✅ | ✅ |
+| Amend or extend the last commit | ✅ | — |
+| Reword a commit message alone | ❌ | ✅ |
+| Fixup and squash commits | ✅ | ✅ |
+| New change, or insert one before or after a revision | — | ✅ |
+| Make a revision the working copy (`jj edit`) | — | ✅ |
+| Split a revision | — | ✅ |
+| Split options: parallel, message, destination, paths | — | ❌ |
+| Absorb changes into ancestors | — | ✅ |
+| Absorb options: source, destinations, paths | — | ❌ |
+| Duplicate a revision | — | ✅ |
+| Duplicate onto, after or before a revision | — | ❌ |
+| Abandon or drop a commit | ✅ | ✅ |
+| Restore files from another revision | — | ✅ |
+| Revert a commit | ✅ | ✅ |
+| Edit metadata: author, dates, change id | — | ✅ |
+| Cherry-pick | ✅ | — |
+| Reset | ✅ | — |
+| Rebase | ✅ | ✅ |
+| Interactive rebase with a todo list | ✅ | — |
+| Merge | ✅ | ❌ |
+| Stash, apply, pop and drop | ✅ | — |
+| Stash to a branch, show a stash | ❌ | — |
+| Pick hunks, lines and files inside mado for split, squash, restore and absorb | — | ❌ |
+| Edit descriptions in place in the log | — | ❌ |
+| Simplify parents | — | ❌ |
+| Edit a revision's content in a diff editor (diffedit) | — | ❌ |
+| Arrange revisions (`jj arrange`) | — | ❌ |
+| Act on immutable revisions (`--ignore-immutable`) | — | ❌ |
+| Sign and unsign commits | ❌ | ❌ |
+| Apply patches, format-patch, `git am` | ❌ | — |
+| Bisect | ❌ | — |
+| Notes | ❌ | — |
+| Subtree | ❌ | — |
+
+</details>
+
+<details>
+<summary>Files</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Add a path to `.gitignore` | ❌ | — |
+| Untrack, rename or delete a file | ❌ | — |
+
+</details>
+
+<details>
+<summary>Conflicts</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| List conflicted files | ✅ | ✅ |
+| Continue, skip or abort a rebase, merge, cherry-pick or revert | ✅ | — |
+| Resolve a conflict by taking one side | ❌ | ❌ |
+| Three-way merge view and conflict-marker navigation | ❌ | ❌ |
+
+</details>
+
+<details>
+<summary>Operations</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Undo and redo | — | ✅ |
+| Operation log | — | ✅ |
+| Show an operation | — | ✅ |
+| Restore to an operation | — | ✅ |
+| Revert an operation (`jj op revert`) | — | ❌ |
+| Operation diff | — | ❌ |
+
+</details>
+
+<details>
+<summary>Branches, bookmarks and tags</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Create, rename and delete | ✅ | ✅ |
+| Check out a branch, or spin off a new one | ✅ | — |
+| Move a bookmark to a revision | — | ✅ |
+| Advance a bookmark (`jj bookmark advance`) | — | ❌ |
+| Track and untrack remote bookmarks | — | ✅ |
+| Forget a bookmark | — | ✅ |
+| Configure a branch and prune stale ones | ✅ | — |
+| Create and delete tags | ✅ | ✅ |
+| Move a tag | — | ✅ |
+
+</details>
+
+<details>
+<summary>Remotes</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Fetch | ✅ | ✅ |
+| Fetch from a chosen remote, bookmark or tag | ✅ | ❌ |
+| Pull | ✅ | — |
+| Push a branch or bookmark | ✅ | ✅ |
+| Push the change at point under a new bookmark | — | ✅ |
+| Push tags | ✅ | — |
+| Push all bookmarks, a revision's bookmarks, or to a chosen remote | — | ❌ |
+| Add, rename and remove remotes, set their URLs | ✅ | ❌ |
+| Import and export git refs | — | ❌ |
+| Clone or init a repository | ❌ | ❌ |
+| Gerrit upload | — | ❌ |
+| Pull requests and issues | ❌ | ❌ |
+
+</details>
+
+<details>
+<summary>Workspaces and worktrees</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Add | ✅ | ✅ |
+| Delete or forget | ✅ | ✅ |
+| Move or rename | ✅ | ✅ |
+| Update a stale working copy | — | ✅ |
+| Copy the root path | — | ✅ |
+| Switch to another workspace or worktree | ❌ | ❌ |
+| Remove a workspace with its directory | — | ❌ |
+| Sparse checkout | ❌ | ❌ |
+
+</details>
+
+<details>
+<summary>Other</summary>
+
+| Feature | git | jj |
+| --- | --- | --- |
+| Switch backend in a colocated repository (`g t`) | ✅ | ✅ |
+| Guard against operations that break jj | ✅ | — |
+| Submodules | ✅ | — |
+| Git config variables | ✅ | — |
+| Run any git or jj command | ❌ | ❌ |
+
+</details>
+
 ## Supported versions
 
 mado is tested with jj 0.48.0 and git 2.56.1, the versions in the flake's nixpkgs. With an older jj or git, mado still runs. `mado doctor` shows a warning, and so does a toast at startup.
