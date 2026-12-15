@@ -400,10 +400,6 @@ fn byte_index(s: &str, char_idx: usize) -> usize {
 
 /// Runs with the submitted (trimmed) text when the user hits RET.
 type OnSubmit<A> = Box<dyn FnOnce(&mut A, String)>;
-/// Runs on every edit; the arg is the current text (for incremental search).
-type OnChange<A> = Box<dyn FnMut(&mut A, &str)>;
-/// Runs when the user aborts with ESC / C-g.
-type OnCancel<A> = Box<dyn FnOnce(&mut A)>;
 /// Judges the text on every edit (see `InputState::check`).
 type Check = Box<dyn Fn(&str) -> Option<Result<String, String>>>;
 /// The command RET would run, given what it would submit (see
@@ -418,8 +414,6 @@ type Preview = Box<dyn Fn(&str) -> Option<String>>;
 pub struct Input<A> {
     pub state: InputState,
     on_submit: OnSubmit<A>,
-    on_change: Option<OnChange<A>>,
-    on_cancel: Option<OnCancel<A>>,
     check: Option<Check>,
     preview: Option<Preview>,
     /// When false (the default), an empty submission is rejected with a
@@ -496,7 +490,7 @@ impl<A> Input<A> {
     }
 
     /// Re-judge the text and its command.
-    fn refresh(&mut self) {
+    pub fn refresh(&mut self) {
         if let Some(check) = &self.check {
             self.state.check = check(&self.state.text);
         }
@@ -509,46 +503,16 @@ impl<A> Input<A> {
         Self {
             state,
             on_submit: Box::new(on_submit),
-            on_change: None,
-            on_cancel: None,
             check: None,
             preview: None,
             allow_empty: false,
         }
     }
 
-    /// React to every keystroke, not just the final submit.
-    pub fn on_change(mut self, f: impl FnMut(&mut A, &str) + 'static) -> Self {
-        self.on_change = Some(Box::new(f));
-        self
-    }
-
-    /// Run cleanup when the input is aborted.
-    pub fn on_cancel(mut self, f: impl FnOnce(&mut A) + 'static) -> Self {
-        self.on_cancel = Some(Box::new(f));
-        self
-    }
-
     /// Let an empty submission through to `on_submit`.
     pub fn allow_empty(mut self) -> Self {
         self.allow_empty = true;
         self
-    }
-
-    /// Feed the live text to `on_change`, if any, and re-judge it.
-    pub fn changed(&mut self, app: &mut A) {
-        self.refresh();
-        if let Some(on_change) = self.on_change.as_mut() {
-            let text = self.state.text.clone();
-            on_change(app, &text);
-        }
-    }
-
-    /// Fire `on_cancel`, if any.
-    pub fn cancelled(self, app: &mut A) {
-        if let Some(on_cancel) = self.on_cancel {
-            on_cancel(app);
-        }
     }
 
     /// Fire `on_submit` with `value`, unless it is empty and empties are not
@@ -761,10 +725,10 @@ mod tests {
             .preview(|v| Some(format!("git checkout {v}")));
         assert_eq!(input.state.preview.as_deref(), Some("git checkout main"));
         input.state.on_key(&key(KeyCode::Down));
-        input.changed(&mut ());
+        input.refresh();
         assert_eq!(input.state.preview.as_deref(), Some("git checkout dev"));
         type_str(&mut input.state, "v1.0");
-        input.changed(&mut ());
+        input.refresh();
         assert_eq!(input.state.preview.as_deref(), Some("git checkout v1.0"));
     }
 

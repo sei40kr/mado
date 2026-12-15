@@ -103,6 +103,7 @@ fn columns(band: &[&SheetGroup]) -> Vec<Line<'static>> {
 }
 
 /// A sheet ready to draw.
+#[derive(Clone)]
 pub struct Sheet {
     pub rule: Color,
     pub title: Line<'static>,

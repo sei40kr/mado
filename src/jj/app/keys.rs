@@ -1,7 +1,7 @@
-//! Key routing: the confirm > input > help > transient > keymap priority
-//! chain.
+//! Key routing: the confirm > search > input > help > transient > keymap
+//! priority chain.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 
 use crate::jj::app::menu::TransientResult;
 use crate::jj::types::rev_candidates;
@@ -35,19 +35,20 @@ impl App {
             self.on_confirm_key(&kp);
             return;
         }
+        if self.search.is_open() {
+            self.on_search_key(&kp);
+            return;
+        }
         if let Some(mut input) = self.input.take() {
             // Take the input out so the callbacks can borrow `self` freely;
             // a `Consumed` edit restores it, and `on_submit` is free to open a
             // follow-up prompt (e.g. bookmark rename's second step).
             match input.state.on_key(&kp) {
                 InputResult::Consumed => {
-                    input.changed(self);
+                    input.refresh();
                     self.input = Some(input);
                 }
-                InputResult::Cancel => {
-                    input.cancelled(self);
-                    self.message = Some("aborted".into());
-                }
+                InputResult::Cancel => self.message = Some("aborted".into()),
                 InputResult::Submit(value) => {
                     self.history.record(&input.state, &value);
                     if let Err(e) = input.submit(self, value) {
@@ -110,12 +111,16 @@ impl App {
         match self.keys.at(kind).handle_key(&kp) {
             Handled::Emit(Typed::Command(cmd)) => self.dispatch(cmd),
             Handled::Emit(Typed::Undefined(undefined)) => self.message = Some(undefined),
-            Handled::Ignored if kp.code == KeyCode::Esc => {
-                if self.search.query.take().is_some() {
-                    self.message = Some("search cleared".into());
-                }
-            }
-            Handled::Ignored | Handled::Consumed => {}
+            Handled::Ignored => self.on_search_key(&kp),
+            Handled::Consumed => {}
+        }
+    }
+
+    /// The open search line takes every key; otherwise ESC clears the
+    /// active query.
+    fn on_search_key(&mut self, kp: &KeyPress) {
+        if let Handled::Emit(message) = self.searching().handle_key(kp) {
+            self.message = Some(message);
         }
     }
 

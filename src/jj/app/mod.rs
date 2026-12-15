@@ -3,10 +3,9 @@
 //! back as `AppEvent::Jj` events.
 //!
 //! `App`'s behavior is split across submodules by concern: key routing in
-//! `keys`, cursor DWIM in `dwim`, buffer search in `search`, background
-//! plumbing in `workers`, and one module per transient menu family under
-//! `ops`. This file owns the state, the event loop entry (`update`) and the
-//! command dispatch table.
+//! `keys`, cursor DWIM in `dwim`, background plumbing in `workers`, and
+//! one module per transient menu family under `ops`. This file owns the
+//! state, the event loop entry (`update`) and the command dispatch table.
 //!
 //! The app never sees a command line: it builds `jj::op` values from what is
 //! at point and hands them to the `Jj` port, which the main binary wires to
@@ -20,12 +19,9 @@ mod expand;
 mod keys;
 pub mod menu;
 mod ops;
-mod search;
 pub mod section;
 mod switch;
 mod workers;
-
-pub use search::SearchState;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,6 +44,7 @@ use crate::ui::help::Help;
 use crate::ui::key_seq::KeySeq;
 use crate::ui::keymap::Keymaps;
 use crate::ui::pane::Pane;
+use crate::ui::search::{self, Search};
 use crate::ui::toast::Toast;
 use crate::ui::transient::OpenMenu;
 
@@ -229,7 +226,7 @@ pub struct App {
     pub snapshot: Option<StatusSnapshot>,
     /// What the open Rebase menu shows moving.
     pub moves: Option<Box<ops::Moves>>,
-    pub search: SearchState,
+    pub search: Search,
     pub should_quit: bool,
     /// `g t` asked the session to switch backends.
     pub switch_requested: bool,
@@ -278,7 +275,7 @@ impl App {
             process_log_dropped: 0,
             snapshot: None,
             moves: None,
-            search: SearchState::default(),
+            search: Search::new("n/p"),
             should_quit: false,
             switch_requested: false,
             landing: None,
@@ -299,6 +296,7 @@ impl App {
     pub fn takes_esc(&self) -> bool {
         self.confirm.is_some()
             || self.input.is_some()
+            || self.search.is_open()
             || self.transient.is_some()
             || self.help.is_some()
             || self.keys.is_pending()
@@ -402,12 +400,16 @@ impl App {
             Shared::Quit => self.quit_or_pop(),
             Shared::Refresh => self.refresh_announced(),
             // While a search is active, n/p walk matches instead of sections.
-            Shared::Nav(NavCmd::NextSection) if self.search.query.is_some() => self.search_move(1),
-            Shared::Nav(NavCmd::PrevSection) if self.search.query.is_some() => self.search_move(-1),
+            Shared::Nav(NavCmd::NextSection) if self.search.query().is_some() => {
+                self.search_step(true)
+            }
+            Shared::Nav(NavCmd::PrevSection) if self.search.query().is_some() => {
+                self.search_step(false)
+            }
             Shared::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
             Shared::Fold(fold) => self.fold_at_point(fold),
             Shared::Visit => self.visit_at_point(),
-            Shared::Search => self.start_search(),
+            Shared::Search => self.searching().open(),
             Shared::Help => self.open_help(),
             Shared::ProcessLog => self.open_process_log(),
             Shared::Copy => self.copy_at_point(),
@@ -436,6 +438,19 @@ impl App {
             self.buffers.pop();
         } else {
             self.should_quit = true;
+        }
+    }
+
+    /// The search over the buffer in front.
+    fn searching(&mut self) -> search::Over<'_, SectionValue> {
+        self.search
+            .over(self.buffers.last_mut().map(|b| &mut b.pane))
+    }
+
+    /// The next or previous match of the active search.
+    fn search_step(&mut self, forward: bool) {
+        if let Some(message) = self.searching().step(forward) {
+            self.message = Some(message);
         }
     }
 

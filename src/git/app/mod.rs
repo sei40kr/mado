@@ -3,10 +3,10 @@
 //! back as `AppEvent::Git` events.
 //!
 //! `App`'s behavior is split across submodules by concern: key routing in
-//! `keys`, cursor DWIM in `dwim`, buffer search in `search`, background
-//! plumbing in `workers`, the rebase-todo editor in `todo`, and one module
-//! per transient menu family under `ops`. This file owns the state, the
-//! event loop entry (`update`) and the command dispatch table.
+//! `keys`, cursor DWIM in `dwim`, background plumbing in `workers`, the
+//! rebase-todo editor in `todo`, and one module per transient menu family
+//! under `ops`. This file owns the state, the event loop entry (`update`)
+//! and the command dispatch table.
 //!
 //! The app never sees a command line: it builds `git::op` values from what
 //! is at point and hands them to the `Git` port, which the main binary
@@ -20,13 +20,10 @@ pub mod guard;
 mod keys;
 pub mod menu;
 mod ops;
-mod search;
 pub mod section;
 mod switch;
 mod todo;
 mod workers;
-
-pub use search::SearchState;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -51,6 +48,7 @@ use crate::ui::help::Help;
 use crate::ui::key_seq::KeySeq;
 use crate::ui::keymap::Keymaps;
 use crate::ui::pane::Pane;
+use crate::ui::search::{self, Search};
 use crate::ui::toast::Toast;
 use crate::ui::transient::OpenMenu;
 
@@ -235,7 +233,7 @@ pub struct App {
     /// process-log buffer's section identities stable across a trim.
     pub process_log_dropped: usize,
     pub snapshot: Option<StatusSnapshot>,
-    pub search: SearchState,
+    pub search: Search,
     pub should_quit: bool,
     /// `g t` asked the session to switch backends.
     pub switch_requested: bool,
@@ -284,7 +282,7 @@ impl App {
             process_log: Vec::new(),
             process_log_dropped: 0,
             snapshot: None,
-            search: SearchState::default(),
+            search: Search::new("n/N"),
             should_quit: false,
             switch_requested: false,
             colocated: None,
@@ -302,6 +300,7 @@ impl App {
     pub fn takes_esc(&self) -> bool {
         self.confirm.is_some()
             || self.input.is_some()
+            || self.search.is_open()
             || self.transient.is_some()
             || self.help.is_some()
             || self.keys.is_pending()
@@ -390,8 +389,8 @@ impl App {
             Command::StageAll => self.stage_all(),
             Command::UnstageAll => self.unstage_all(),
             Command::Discard => self.discard_at_point(),
-            Command::SearchNext => self.search_move(1),
-            Command::SearchPrev => self.search_move(-1),
+            Command::SearchNext => self.search_step(true),
+            Command::SearchPrev => self.search_step(false),
             Command::Transient(menu) => self.open_transient(menu),
             Command::Todo(cmd) => self.todo_command(cmd),
             Command::ShowRefs => self.show_refs(false),
@@ -407,7 +406,7 @@ impl App {
             Shared::Nav(nav) => self.pane_mut(|p| p.navigate(nav, height)),
             Shared::Fold(fold) => self.fold(fold),
             Shared::Visit => self.visit_at_point(),
-            Shared::Search => self.start_search(),
+            Shared::Search => self.searching().open(),
             Shared::Help => self.open_help(),
             Shared::ProcessLog => self.open_process_log(),
             Shared::Copy => self.copy_at_point(),
@@ -431,6 +430,19 @@ impl App {
             .last()
             .and_then(|b| self.keys.keymaps().local.get(&b.kind));
         self.help = Some(Help::new(&self.theme, local, &self.keys.keymaps().global));
+    }
+
+    /// The search over the buffer in front.
+    fn searching(&mut self) -> search::Over<'_, SectionValue> {
+        self.search
+            .over(self.buffers.last_mut().map(|b| &mut b.pane))
+    }
+
+    /// The next or previous match of the active search.
+    fn search_step(&mut self, forward: bool) {
+        if let Some(message) = self.searching().step(forward) {
+            self.message = Some(message);
+        }
     }
 
     fn pane_mut(&mut self, f: impl FnOnce(&mut Pane<SectionValue>)) {

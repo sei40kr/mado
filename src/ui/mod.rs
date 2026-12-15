@@ -13,6 +13,7 @@ pub mod key_seq;
 pub mod keymap;
 pub mod pane;
 pub mod render;
+pub mod search;
 pub mod section;
 pub mod sheet;
 pub mod toast;

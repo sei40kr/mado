@@ -129,6 +129,10 @@ impl App {
         let buffer = kind.mode_name();
         let hints = self.hints();
         let extras = self.rebase_extras().unwrap_or_default();
+        let search_line = self
+            .search
+            .over(self.buffers.last_mut().map(|b| &mut b.pane))
+            .sheet(&self.theme);
         let pane = self.buffers.last_mut().map(|b| &mut b.pane);
         render::draw(
             f,
@@ -143,7 +147,8 @@ impl App {
                     buffer: &buffer,
                 },
                 pane,
-                search: self.search.query.as_deref(),
+                search: self.search.query(),
+                search_line,
                 which_key: self.keys.at(kind).which_key(&self.theme),
                 input: self.input.as_ref().map(|i| &i.state),
                 transient: self.transient.as_deref(),

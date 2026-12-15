@@ -25,10 +25,6 @@ use crate::ui::sheet::{self, Sheet, command_line, key_hint, layout_groups};
 use crate::ui::transient::{Gate, OpenMenu};
 use crate::ui::wrap;
 
-/// The prompt of the buffer-search input; the bottom bar names its mode
-/// SEARCH.
-pub const SEARCH_PROMPT: &str = "Search";
-
 /// The bottom bar's pill: the backend's name in its colour, then the mode.
 pub struct Pill<'a> {
     /// "GIT", "JJ".
@@ -53,6 +49,8 @@ pub struct Screen<'a, V, A, P> {
     pub pane: Option<&'a mut Pane<V>>,
     /// The active buffer-search query: matches are highlighted and counted.
     pub search: Option<&'a str>,
+    /// The search line's sheet, while it is open.
+    pub search_line: Option<Sheet>,
     /// Keys typed so far of a multi-key sequence and what may follow.
     pub which_key: WhichKey<'a>,
     pub input: Option<&'a InputState>,
@@ -137,10 +135,10 @@ pub fn draw<V, A, P>(f: &mut Frame, area: Rect, mut s: Screen<V, A, P>) {
 /// whether it is dimmed, and whether the buffer is.
 fn overlay<V, A, P>(s: &mut Screen<V, A, P>, main: Rect) -> (Vec<(Sheet, bool)>, bool) {
     let t = s.theme;
+    if let Some(line) = &s.search_line {
+        return (vec![(line.clone(), false)], false);
+    }
     if let Some(input) = s.input {
-        if input.prompt == SEARCH_PROMPT {
-            return (vec![(search_sheet(s, input), false)], false);
-        }
         let mut flow = input.crumbs.clone();
         if flow.is_empty()
             && let Some(menu) = s.behind
@@ -216,57 +214,6 @@ fn menu_sheet<V, A, P>(s: &Screen<V, A, P>, menu: &dyn OpenMenu<A>, width: u16) 
         aside: Line::from(aside),
         body,
         scroll: Some(menu.scroll()),
-    }
-}
-
-/// The search mini-buffer above the bottom bar: the query, and how many
-/// lines match with which one is at point and whether case counts.
-fn search_sheet<V, A, P>(s: &mut Screen<V, A, P>, input: &InputState) -> Sheet {
-    let t = s.theme;
-    let (at, total) = s
-        .pane
-        .as_deref_mut()
-        .map(|p| {
-            let cursor = p.cursor;
-            let m = p.matches_cached(&input.text);
-            (m.iter().position(|&i| i == cursor), m.len())
-        })
-        .unwrap_or((None, 0));
-    let mut aside = Vec::new();
-    if !input.text.is_empty() {
-        aside.push(Span::styled(
-            at.map_or("-".to_string(), |i| (i + 1).to_string()),
-            Style::new().bold(),
-        ));
-        aside.push(Span::styled(format!("/{total} · "), Style::new().dim()));
-        let case = if input.text.chars().any(char::is_uppercase) {
-            "smart-case: matching case"
-        } else {
-            "smart-case: ignoring case"
-        };
-        aside.push(Span::styled(case, Style::new().dim()));
-    }
-    let chars: Vec<char> = input.text.chars().collect();
-    let before: String = chars[..input.cursor].iter().collect();
-    let at_cursor: String = chars
-        .get(input.cursor)
-        .map(|c| c.to_string())
-        .unwrap_or_else(|| " ".into());
-    let after: String = chars[(input.cursor + 1).min(chars.len())..]
-        .iter()
-        .collect();
-    let title = Line::from(vec![
-        Span::styled("/", Style::new().fg(t.message).bold()),
-        Span::raw(before),
-        Span::styled(at_cursor, Style::new().add_modifier(Modifier::REVERSED)),
-        Span::raw(after),
-    ]);
-    Sheet {
-        rule: t.message,
-        title,
-        aside: Line::from(aside),
-        body: Vec::new(),
-        scroll: None,
     }
 }
 
@@ -654,7 +601,7 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
         };
         let hints = match (s.input, s.transient) {
             _ if s.confirm.is_some() => s.confirm.iter().flat_map(|c| c.keys()).collect(),
-            (Some(i), _) if i.prompt == SEARCH_PROMPT => {
+            _ if s.search_line.is_some() => {
                 fixed(&[("RET", "confirm, then n/N"), ("ESC", "back to origin")])
             }
             (Some(i), _) if i.is_picker() => fixed(&[
@@ -669,7 +616,7 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
             _ => std::mem::take(&mut s.hints),
         };
         // A question's keys take the room the search count would.
-        if let (Some(query), None, None) = (s.search, s.input, &s.confirm)
+        if let (Some(query), None, None, None) = (s.search, &s.search_line, s.input, &s.confirm)
             && let Some(pane) = s.pane.as_deref_mut()
         {
             let cursor = pane.cursor;
@@ -744,9 +691,10 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
 fn mode<V, A, P>(s: &Screen<V, A, P>) -> String {
     if s.confirm.is_some() {
         "CONFIRM".into()
+    } else if s.search_line.is_some() {
+        "SEARCH".into()
     } else if let Some(input) = s.input {
         match input.mode {
-            _ if input.prompt == SEARCH_PROMPT => "SEARCH".into(),
             InputMode::Plain => "INPUT".into(),
             _ => "PICK".into(),
         }
@@ -779,11 +727,13 @@ mod tests {
         use ratatui::text::Line;
 
         use crate::theme::Theme;
+        use crate::ui::component::Component;
         use crate::ui::confirm::Confirm;
-        use crate::ui::input::{Candidate, Input, InputState};
+        use crate::ui::input::{Candidate, Input};
         use crate::ui::key_seq::WhichKey;
         use crate::ui::pane::Pane;
-        use crate::ui::render::{MenuExtras, Pill, SEARCH_PROMPT, Screen, draw};
+        use crate::ui::render::{MenuExtras, Pill, Screen, draw};
+        use crate::ui::search::Search;
         use crate::ui::section::Section;
         use crate::ui::transient::{Group, Item, MenuDef, OpenMenu, TransientState};
 
@@ -881,6 +831,7 @@ mod tests {
                 },
                 pane,
                 search: None,
+                search_line: None,
                 which_key: WhichKey {
                     keys: &[],
                     entries: Vec::new(),
@@ -963,16 +914,23 @@ mod tests {
         fn search_shows_its_line_count_and_scroll_track() {
             let mut p = pane(60);
             p.cursor = 11;
-            let mut input = InputState::plain(SEARCH_PROMPT);
-            input.text = "margin".into();
-            input.cursor = 6;
+            let mut search = Search::new("n/N");
+            let mut over = search.over(Some(&mut p));
+            over.open();
+            for c in "margin".chars() {
+                over.handle_key(&crate::ui::keymap::KeyPress::new(
+                    ratatui::crossterm::event::KeyCode::Char(c),
+                    ratatui::crossterm::event::KeyModifiers::NONE,
+                ));
+            }
             let t = Theme::default();
+            let line = over.sheet(&t);
             insta::assert_snapshot!(render(
                 60,
                 16,
                 Screen {
-                    search: Some("margin"),
-                    input: Some(&input),
+                    search: search.query(),
+                    search_line: line,
                     ..screen(&t, Some(&mut p))
                 }
             ));
