@@ -201,6 +201,12 @@ impl App {
 
     pub(super) fn after_mutation(&mut self) {
         self.refresh_process_log_pane();
+        self.on_repo_changed();
+    }
+
+    /// The repository changed, by us or another process: the top buffer
+    /// reloads what it shows, and the status snapshot is re-read.
+    pub fn on_repo_changed(&mut self) {
         if self.buffer_kind() != BufferKind::Status {
             self.reload_current();
         }

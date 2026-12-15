@@ -269,7 +269,7 @@ impl Session {
         match event {
             AppEvent::Key(key) => self.on_key(key),
             AppEvent::Resize => {}
-            AppEvent::RepoChanged => self.refresh(),
+            AppEvent::RepoChanged => self.on_repo_changed(),
             AppEvent::Jj(event) => self.on_jj(event),
             AppEvent::Git(event) => self.on_git(event),
         }
@@ -358,10 +358,10 @@ impl Session {
         self._watcher = watcher;
     }
 
-    fn refresh(&mut self) {
+    fn on_repo_changed(&mut self) {
         match &mut self.backend {
-            Backend::Jj(app) => app.refresh(),
-            Backend::Git(app) => app.refresh(),
+            Backend::Jj(app) => app.on_repo_changed(),
+            Backend::Git(app) => app.on_repo_changed(),
         }
     }
 

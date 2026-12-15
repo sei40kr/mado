@@ -195,7 +195,7 @@ impl App {
         }
         self.push_process_entry(outcome);
         self.refresh_process_log_pane();
-        self.refresh_current_and_status();
+        self.on_repo_changed();
     }
 
     /// A toast for a finished mutation; a success names the key that
@@ -211,9 +211,10 @@ impl App {
         ));
     }
 
-    /// After a mutation, refresh the status snapshot and — when a query buffer
-    /// is on top — its query too, so log/revision buffers don't go stale.
-    fn refresh_current_and_status(&mut self) {
+    /// An operation landed, ours or another process's: refresh the status
+    /// snapshot and — when a query buffer is on top — its query too, so
+    /// log/revision buffers don't go stale.
+    pub fn on_repo_changed(&mut self) {
         let top_is_query = self
             .buffers
             .last()
@@ -382,7 +383,7 @@ impl App {
         });
         self.push_process_entry(outcome);
         self.refresh_process_log_pane();
-        self.refresh_current_and_status();
+        self.on_repo_changed();
     }
 
     pub(super) fn open_op_log(&mut self) {

@@ -859,4 +859,19 @@ pub(crate) mod tests {
             Some("--into cannot be combined with --onto/-A/-B")
         );
     }
+
+    #[test]
+    fn a_repo_change_reloads_the_revision_on_top() {
+        let (mut app, _fake, rx) = app();
+        let rev = Revset::parse("kxyz").unwrap();
+        let mut buf = Buffer::new(BufferKind::Revision, "kxyz".into(), Section::root());
+        buf.rev = Some(rev.clone());
+        app.buffers.push(buf);
+        app.on_repo_changed();
+        // The revision read and the status snapshot run on separate threads.
+        let reloaded = [recv(&rx), recv(&rx)]
+            .into_iter()
+            .any(|ev| matches!(ev, Event::RevisionReady { rev: r, replace: true, .. } if r == rev));
+        assert!(reloaded);
+    }
 }
