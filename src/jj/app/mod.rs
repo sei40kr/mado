@@ -27,8 +27,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
+use ratatui::Frame;
+use ratatui::layout::Rect;
 
-use crate::app::AppEvent;
+use crate::app::{Action, AppEvent};
 use crate::jj::app::command::Command;
 use crate::jj::app::menu::TransientAction;
 use crate::jj::app::section::{Section, SectionValue};
@@ -39,14 +41,15 @@ use crate::jj::types::{
 use crate::jj::{Jj, JjError, Outcome};
 use crate::theme::Theme;
 use crate::ui::command::{NavCmd, Shared};
+use crate::ui::component::{Component, Handled};
 use crate::ui::confirm::Confirm;
 use crate::ui::help::Help;
 use crate::ui::key_seq::KeySeq;
-use crate::ui::keymap::Keymaps;
+use crate::ui::keymap::{KeyPress, Keymaps};
 use crate::ui::pane::Pane;
 use crate::ui::prompt::Prompt;
 use crate::ui::search::{self, Search};
-use crate::ui::toast::Toast;
+use crate::ui::status_bar::SPIN;
 use crate::ui::transient::Transient;
 
 type Input = crate::ui::input::Input<App>;
@@ -211,8 +214,6 @@ pub struct App {
     pub confirm: Option<Confirm<PendingAction>>,
     pub help: Option<Help>,
     pub message: Option<String>,
-    /// Toasts raised since the session last took them.
-    pub toasts: Vec<Toast>,
     pub busy: Option<String>,
     pub process_log: Vec<Outcome>,
     /// How many old entries have been trimmed off `process_log`; keeps the
@@ -223,21 +224,35 @@ pub struct App {
     /// What the open Rebase menu shows moving.
     pub moves: Option<Box<ops::Moves>>,
     pub search: Search,
-    pub should_quit: bool,
-    /// `g t` asked the session to switch backends.
-    pub switch_requested: bool,
     /// What `g t` carried here, until the buffer it lands in is read.
     landing: Option<crate::app::Carry>,
     editor_request: Option<EditorRequest>,
-    /// Text to place on the system clipboard. The main loop owns the
-    /// terminal, so it performs the copy after `update`.
-    clipboard_request: Option<String>,
     refresh_gen: u64,
     /// A snapshot read is in flight. Refreshes requested meanwhile only set
     /// `refresh_dirty` — the watcher can fire faster than a scan completes,
     /// and concurrent scans contend on the repo lock.
     refresh_inflight: bool,
     refresh_dirty: bool,
+}
+
+impl Component for App {
+    type Msg = ();
+
+    /// Through the confirm > search > prompt > help > transient > keymap
+    /// chain (`keys`).
+    fn handle_key(&mut self, key: &KeyPress) -> Handled<()> {
+        self.on_key(key)
+    }
+
+    /// The spinner turns while a command runs.
+    fn next_frame(&self, _now: Instant) -> Option<Duration> {
+        self.busy.is_some().then_some(SPIN)
+    }
+
+    /// In the backend's own theme, which its sections were built in.
+    fn draw(&mut self, f: &mut Frame, area: Rect, _theme: &Theme) {
+        self.draw_screen(f, area);
+    }
 }
 
 impl App {
@@ -263,18 +278,14 @@ impl App {
             confirm: None,
             help: None,
             message: None,
-            toasts: Vec::new(),
             busy: None,
             process_log: Vec::new(),
             process_log_dropped: 0,
             snapshot: None,
             moves: None,
             search: Search::new("n/p"),
-            should_quit: false,
-            switch_requested: false,
             landing: None,
             editor_request: None,
-            clipboard_request: None,
             refresh_gen: 0,
             refresh_inflight: false,
             refresh_dirty: false,
@@ -283,22 +294,6 @@ impl App {
 
     pub fn take_editor_request(&mut self) -> Option<EditorRequest> {
         self.editor_request.take()
-    }
-
-    /// Whether ESC means something here: it closes a menu, prompt, confirm
-    /// or help, or drops a pending key sequence.
-    pub fn takes_esc(&self) -> bool {
-        self.confirm.is_some()
-            || self.prompt.is_open()
-            || self.search.is_open()
-            || self.transient.is_open()
-            || self.help.is_some()
-            || self.keys.is_pending()
-    }
-
-    /// Whether a command waits to hand the terminal to jj (`run_editor`).
-    pub fn wants_terminal(&self) -> bool {
-        self.editor_request.is_some()
     }
 
     /// Run the waiting editor request in the foreground — the caller has
@@ -311,10 +306,6 @@ impl App {
         }
     }
 
-    pub fn take_clipboard_request(&mut self) -> Option<String> {
-        self.clipboard_request.take()
-    }
-
     pub(crate) fn request_editor(
         &mut self,
         desc: impl Into<String>,
@@ -324,13 +315,19 @@ impl App {
             desc: desc.into(),
             run: Box::new(run),
         });
+        self.send(Action::Suspend);
+    }
+
+    /// Tell the session `action`.
+    pub(crate) fn send(&self, action: Action) {
+        let _ = self.tx.send(AppEvent::Action(action));
     }
 
     // ---- event handling ----------------------------------------------------
 
     /// Pure router: every arm is a one-line delegation. Event bodies live in
     /// the submodule that owns the concern (see the module docs). Keys and
-    /// repository changes reach `on_key` and `refresh` from the session.
+    /// repository changes reach `handle_key` and `refresh` from the session.
     pub fn update(&mut self, event: Event) {
         match event {
             Event::SnapshotReady { generation, result } => self.on_snapshot(generation, result),
@@ -408,7 +405,7 @@ impl App {
             Shared::ProcessLog => self.open_process_log(),
             Shared::Copy => self.copy_at_point(),
             Shared::CopyRevision => self.copy_buffer_revision(),
-            Shared::SwitchBackend => self.switch_requested = true,
+            Shared::SwitchBackend => self.send(Action::SwitchBackend),
             Shared::ToggleWrap => self.wrap = !self.wrap,
         }
     }
@@ -431,7 +428,7 @@ impl App {
         if self.buffers.len() > 1 {
             self.buffers.pop();
         } else {
-            self.should_quit = true;
+            self.send(Action::Quit);
         }
     }
 
@@ -502,11 +499,15 @@ pub(crate) mod tests {
         (app, fake, rx)
     }
 
-    /// The next jj event a worker sent, unwrapped from the session's event.
+    /// The next jj event a worker sent, unwrapped from the session's event;
+    /// what the backend told the session meanwhile is passed over.
     pub(super) fn recv(rx: &crossbeam_channel::Receiver<AppEvent>) -> Event {
-        match rx.recv().unwrap() {
-            AppEvent::Jj(event) => event,
-            other => panic!("expected a jj event, got {other:?}"),
+        loop {
+            match rx.recv().unwrap() {
+                AppEvent::Jj(event) => return event,
+                AppEvent::Action(_) => {}
+                other => panic!("expected a jj event, got {other:?}"),
+            }
         }
     }
 
@@ -608,22 +609,22 @@ pub(crate) mod tests {
     }
 
     fn press(app: &mut App, keys: &str) {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         for c in keys.chars() {
-            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            app.handle_key(&KeyPress::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
     }
 
     #[test]
     fn revision_arg_prompts_with_the_revision_picker() {
         use crate::jj::op::{Destination, Revert};
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         let (mut app, fake, rx) = app();
         press(&mut app, "V-o");
         let input = app.prompt.input().expect("prompt open");
         assert_eq!(input.state.filtered(), vec!["@", "@-", "trunk()"]);
         for code in [KeyCode::Down, KeyCode::Enter] {
-            app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+            app.handle_key(&KeyPress::new(code, KeyModifiers::NONE));
         }
         press(&mut app, "V");
         settle(&mut app, &rx);

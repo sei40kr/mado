@@ -13,7 +13,9 @@ use mado::git::app::{App, command::default_keymaps};
 use mado::git::guard::{JjSide, Policy};
 use mado::jj::cli::JjCli;
 use mado::theme::Theme;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use mado::ui::component::Component;
+use mado::ui::keymap::KeyPress;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::common::Repo;
 
@@ -86,7 +88,7 @@ fn keys(app: &mut App, keys: &str) {
         } else {
             KeyCode::Char(c)
         };
-        app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+        app.handle_key(&KeyPress::new(code, KeyModifiers::NONE));
     }
 }
 

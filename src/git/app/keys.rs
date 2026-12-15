@@ -1,56 +1,52 @@
 //! Key routing: the confirm > search > prompt > help > transient > keymap
 //! priority chain.
 
-use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
-
 use crate::git::app::menu::TransientResult;
 use crate::ui::component::{Component, Handled};
 use crate::ui::confirm::Answer;
 use crate::ui::key_seq::Typed;
-use crate::ui::keymap::{KeyPress, normalize};
+use crate::ui::keymap::KeyPress;
 use crate::ui::prompt::Asked;
 use crate::ui::transient::{MenuExtras, Shown};
 
 use super::{App, Input, PendingAction, guard};
 
 impl App {
-    pub fn on_key(&mut self, ev: KeyEvent) {
-        if ev.kind != KeyEventKind::Press {
-            return;
-        }
-        let kp = normalize(&ev);
+    /// `Ignored` when nothing takes the key: ESC with nothing open, no
+    /// pending sequence and no active search, or a key nothing binds.
+    pub(super) fn on_key(&mut self, kp: &KeyPress) -> Handled<()> {
         self.message = None;
 
         if self.confirm.is_some() {
-            self.on_confirm_key(&kp);
-            return;
+            self.on_confirm_key(kp);
+            return Handled::Consumed;
         }
         if self.search.is_open() {
-            self.on_search_key(&kp);
-            return;
+            return self.on_search_key(kp);
         }
         if self.prompt.is_open() {
-            self.on_prompt_key(&kp);
-            return;
+            self.on_prompt_key(kp);
+            return Handled::Consumed;
         }
         if let Some(help) = self.help.as_mut() {
-            if let Handled::Emit(()) = help.handle_key(&kp) {
+            if let Handled::Emit(()) = help.handle_key(kp) {
                 self.help = None;
             }
-            return;
+            return Handled::Consumed;
         }
         if self.transient.is_open() {
-            self.on_transient_key(&kp);
-            return;
+            self.on_transient_key(kp);
+            return Handled::Consumed;
         }
 
         let kind = self.buffer_kind();
-        match self.keys.at(kind).handle_key(&kp) {
+        match self.keys.at(kind).handle_key(kp) {
             Handled::Emit(Typed::Command(cmd)) => self.dispatch(cmd),
             Handled::Emit(Typed::Undefined(undefined)) => self.message = Some(undefined),
-            Handled::Ignored => self.on_search_key(&kp),
+            Handled::Ignored => return self.on_search_key(kp),
             Handled::Consumed => {}
         }
+        Handled::Consumed
     }
 
     /// The open menu takes every key and hands on what it cannot settle:
@@ -117,10 +113,13 @@ impl App {
 
     /// The open search line takes every key; otherwise ESC clears the
     /// active query.
-    fn on_search_key(&mut self, kp: &KeyPress) {
-        if let Handled::Emit(message) = self.searching().handle_key(kp) {
-            self.message = Some(message);
+    fn on_search_key(&mut self, kp: &KeyPress) -> Handled<()> {
+        match self.searching().handle_key(kp) {
+            Handled::Emit(message) => self.message = Some(message),
+            Handled::Consumed => {}
+            Handled::Ignored => return Handled::Ignored,
         }
+        Handled::Consumed
     }
 
     /// The answer runs with the prompt closed, so `on_submit` is free to

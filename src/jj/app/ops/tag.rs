@@ -87,7 +87,9 @@ mod tests {
     use crate::jj::fake::Call;
     use crate::jj::op::{ChangeId, LogQuery, LogScope, Revset, TagName, TagOp};
     use crate::jj::types::StatusSnapshot;
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     fn v1() -> TagName {
         TagName::parse("v1").unwrap()
@@ -206,8 +208,8 @@ mod tests {
         assert_eq!(prompt, Some("Delete tag v1?"));
         assert!(fake.calls().is_empty());
 
-        let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
-        app.on_key(y);
+        let y = KeyPress::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        app.handle_key(&y);
         settle(&mut app, &rx);
         assert_eq!(fake.calls(), vec![Call::Tag(TagOp::Delete(v1()))]);
     }

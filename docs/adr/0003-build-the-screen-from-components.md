@@ -21,6 +21,7 @@ The event loop stays on threads and one crossbeam channel: the workers run git a
 ## Consequences
 
 - ESC reaches the backend before the toasts. A backend ignores an ESC nothing in it takes, and the toasts close then; an open search now clears before the toasts close, where before the toasts closed first.
+- The ESC that closes the toasts also clears the bottom bar's message, as any key the backend sees does.
 
 ## Considered Options
 

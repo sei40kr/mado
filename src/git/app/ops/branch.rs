@@ -400,9 +400,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::testing::answer;
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::git::app::App;
     use crate::git::app::tests::{keys, settle, status_app};
@@ -445,7 +447,8 @@ mod tests {
         fake.set_variable(&Variable::RemotePushDefault, "origin");
         keys(&mut app, "b");
         let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
-        terminal.draw(|f| app.draw(f, f.area())).unwrap();
+        let theme = app.theme.clone();
+        terminal.draw(|f| app.draw(f, f.area(), &theme)).unwrap();
         insta::assert_snapshot!(terminal.backend());
     }
 
@@ -499,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_bad_or_taken_branch_name_keeps_ret_from_creating() {
-        let enter = || KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let enter = || KeyPress::new(KeyCode::Enter, KeyModifiers::NONE);
         for (typed, verdict) in [
             ("main", Err("main already exists")),
             ("a..b", Err("a branch name cannot contain '..'")),
@@ -520,7 +523,7 @@ mod tests {
                     Some("git checkout -b feat/x main")
                 );
             }
-            app.on_key(enter());
+            app.handle_key(&enter());
             if verdict.is_ok() {
                 settle(&mut app, &rx);
                 assert_eq!(fake.ops().len(), 1, "{typed}");
@@ -533,7 +536,7 @@ mod tests {
 
     #[test]
     fn spin_off_and_spin_out_judge_the_name_as_new_branch_does() {
-        let enter = || KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let enter = || KeyPress::new(KeyCode::Enter, KeyModifiers::NONE);
         for menu_keys in ["bs", "bS"] {
             for (typed, verdict) in [
                 ("main", Err("main already exists")),
@@ -548,7 +551,7 @@ mod tests {
                 let verdict = verdict.map(String::from).map_err(String::from);
                 assert_eq!(state.check, Some(verdict.clone()), "{menu_keys} {typed}");
                 if verdict.is_err() {
-                    app.on_key(enter());
+                    app.handle_key(&enter());
                     assert!(app.prompt.is_open(), "RET is refused for {typed}");
                     assert!(fake.ops().is_empty(), "{menu_keys} {typed}");
                 }
@@ -574,7 +577,7 @@ mod tests {
         assert_eq!(preview(&app).as_deref(), Some("git checkout topic"));
         keys(&mut app, "HEAD~2");
         assert_eq!(preview(&app).as_deref(), Some("git checkout HEAD~2"));
-        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(&KeyPress::new(KeyCode::Enter, KeyModifiers::NONE));
         settle(&mut app, &rx);
         assert_eq!(fake.ops(), vec![Op::Checkout(rev("HEAD~2"))]);
     }

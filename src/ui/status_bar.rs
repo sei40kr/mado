@@ -2,6 +2,8 @@
 //! mode pill, then the command running, the message or where point is; on
 //! the right the keys and what they do.
 
+use std::time::Duration;
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style, Stylize};
@@ -115,6 +117,9 @@ impl Component for StatusBar<'_> {
     }
 }
 
+/// The spinner's frame time.
+pub const SPIN: Duration = Duration::from_millis(80);
+
 /// A braille spinner frame; the main loop ticks while something is busy.
 fn spinner() -> char {
     const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -122,5 +127,5 @@ fn spinner() -> char {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    FRAMES[(ms / 80 % FRAMES.len() as u128) as usize]
+    FRAMES[(ms / SPIN.as_millis() % FRAMES.len() as u128) as usize]
 }

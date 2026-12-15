@@ -7,7 +7,9 @@ use mado::jj::app::{App, command::default_keymaps};
 use mado::jj::op::{EmptiedCommits, Rebase, RebaseKind};
 use mado::jj::types::OpLogRow;
 use mado::theme::Theme;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use mado::ui::component::Component;
+use mado::ui::keymap::KeyPress;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::common::{Repo, rev};
 
@@ -150,9 +152,9 @@ fn every_destination_the_picker_offers_for_with_descendants_is_accepted() {
         |v| matches!(v, SectionValue::Revision { change_id, .. } if change_id.as_str() == b)
     ));
     // `r` opens the Rebase menu, which reads what -s moves; `s` picks it.
-    app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+    app.handle_key(&KeyPress::new(KeyCode::Char('r'), KeyModifiers::NONE));
     settle(&mut app, &rx);
-    app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+    app.handle_key(&KeyPress::new(KeyCode::Char('s'), KeyModifiers::NONE));
     let offered: Vec<String> = app
         .prompt
         .input()

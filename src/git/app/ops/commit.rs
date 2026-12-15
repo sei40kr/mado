@@ -126,12 +126,15 @@ impl Meld {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::Action;
+    use crate::app::tests::actions;
     use crate::git::app::tests::{keys, settle, status_app};
     use crate::git::fake::Call;
     use crate::git::op::{
         Commit, CommitKind, CommitOptions, Op, Plan, Rebase, RebaseOnto, RebaseOptions, Rev,
         RevQuery,
     };
+    use crate::ui::component::Component;
 
     fn rev(s: &str) -> Rev {
         Rev::parse(s).unwrap()
@@ -139,9 +142,9 @@ mod tests {
 
     #[test]
     fn commit_hands_the_terminal_to_git() {
-        let (mut app, fake, _rx) = status_app();
+        let (mut app, fake, rx) = status_app();
         keys(&mut app, "c-sc");
-        assert!(app.wants_terminal());
+        assert!(matches!(actions(&rx)[..], [Action::Suspend]));
         app.run_editor();
         assert_eq!(
             fake.calls(),
@@ -163,7 +166,7 @@ mod tests {
         // The picker offers branches with the commit at point first; type
         // the target instead.
         app.prompt.input_mut().unwrap().state.text = "def5678".into();
-        app.on_key(ratatui::crossterm::event::KeyEvent::new(
+        app.handle_key(&crate::ui::keymap::KeyPress::new(
             ratatui::crossterm::event::KeyCode::Enter,
             ratatui::crossterm::event::KeyModifiers::NONE,
         ));

@@ -435,7 +435,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::git::app::command::Menu;
     use crate::git::app::tests::{goto, keys, status_app};
@@ -576,9 +578,9 @@ mod tests {
         assert_eq!(buf.title, "Interactive rebase onto origin/main");
         goto(&mut app, "def5678");
         keys(&mut app, "d");
-        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        app.on_key(ctrl_c);
-        app.on_key(ctrl_c);
+        let ctrl_c = KeyPress::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        app.handle_key(&ctrl_c);
+        app.handle_key(&ctrl_c);
         app.run_editor();
         let mut edited = plan;
         edited[0].action = TodoAction::Drop;

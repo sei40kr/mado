@@ -127,7 +127,8 @@ impl App {
         self.buffers.last().map_or("", |b| b.title.as_str())
     }
 
-    pub fn draw(&mut self, f: &mut Frame, area: Rect) {
+    /// The buffer in front with what is open over it, in `area`.
+    pub(super) fn draw_screen(&mut self, f: &mut Frame, area: Rect) {
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
         let buffer = kind.mode_name();
         let hints = self.hints();
@@ -170,6 +171,8 @@ impl App {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
     use std::sync::Arc;
 
     use ratatui::Terminal;
@@ -365,7 +368,8 @@ pub(crate) mod tests {
 
     pub(crate) fn render_at(app: &mut App, width: u16, height: u16) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|f| app.draw(f, f.area())).unwrap();
+        let theme = app.theme.clone();
+        terminal.draw(|f| app.draw(f, f.area(), &theme)).unwrap();
         terminal.backend().clone()
     }
 
@@ -402,9 +406,9 @@ pub(crate) mod tests {
 
     #[test]
     fn abandoning_asks_in_a_dialog_naming_the_revision() {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         let mut app = canvas_app();
-        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.handle_key(&KeyPress::new(KeyCode::Char('x'), KeyModifiers::NONE));
         insta::assert_snapshot!(render_at(&mut app, 120, 32));
     }
 

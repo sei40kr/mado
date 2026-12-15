@@ -1,3 +1,4 @@
+use crate::app::Action;
 use crate::jj::app::menu::TransientAction;
 use crate::jj::app::section::SectionValue;
 use crate::jj::op::{WorkspaceName, WorkspaceOp};
@@ -95,7 +96,7 @@ impl App {
                     match root {
                         Some(root) => {
                             app.message = Some(format!("copied: {root}"));
-                            app.clipboard_request = Some(root);
+                            app.send(Action::Copy(root));
                         }
                         None => app.message = Some(format!("no workspace {name}")),
                     }
@@ -108,14 +109,17 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::AppEvent;
+    use crate::app::tests::actions;
+    use crate::app::{Action, AppEvent};
     use crate::jj::app::menu::TransientAction;
     use crate::jj::app::section::SectionValue;
     use crate::jj::app::tests::{app, point_at, settle};
     use crate::jj::fake::Call;
     use crate::jj::op::{ChangeId, WorkspaceName, WorkspaceOp};
     use crate::jj::types::{StatusSnapshot, WorkspaceRow};
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     fn name(s: &str) -> WorkspaceName {
         WorkspaceName::parse(s).unwrap()
@@ -232,8 +236,8 @@ mod tests {
         assert_eq!(prompt, Some("Forget workspace ws2?"));
         assert!(fake.calls().is_empty());
 
-        let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
-        app.on_key(y);
+        let y = KeyPress::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        app.handle_key(&y);
         settle(&mut app, &rx);
         assert_eq!(
             fake.calls(),
@@ -255,25 +259,22 @@ mod tests {
 
     #[test]
     fn copy_root_copies_the_path_of_the_workspace_at_point() {
-        let (mut app, _fake, _rx) = with_workspaces();
+        let (mut app, _fake, rx) = with_workspaces();
         at_ws2(&mut app);
         app.invoke_transient(TransientAction::WorkspaceCopyRoot);
-        assert_eq!(app.take_clipboard_request().as_deref(), Some("/repo/ws2"));
+        assert!(matches!(&actions(&rx)[..], [Action::Copy(text)] if text == "/repo/ws2"));
         assert_eq!(app.message.as_deref(), Some("copied: /repo/ws2"));
     }
 
     #[test]
     fn copy_root_picks_when_none_is_at_point() {
-        let (mut app, _fake, _rx) = with_workspaces();
+        let (mut app, _fake, rx) = with_workspaces();
         app.invoke_transient(TransientAction::WorkspaceCopyRoot);
         app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "default".into())
             .unwrap();
-        assert_eq!(
-            app.take_clipboard_request().as_deref(),
-            Some("/repo/default")
-        );
+        assert!(matches!(&actions(&rx)[..], [Action::Copy(text)] if text == "/repo/default"));
     }
 }

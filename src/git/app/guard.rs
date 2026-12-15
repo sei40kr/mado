@@ -7,6 +7,7 @@ use std::sync::Arc;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
+use crate::app::Action;
 use crate::git::guard::{Effect, Guarded, JjSide, Policy, Reason, Verdict};
 use crate::git::op::{Op, Push, Refspec, ResetMode, Sequencer};
 use crate::git::{Git, GitError, Outcome};
@@ -188,11 +189,11 @@ impl App {
                     Line::from(format!("⚠ {} in a colocated jj repo", reason.what())),
                     Line::from(format!("  jj does it with {}", instead(reason))),
                 ];
-                self.toasts.push(Toast::new(Tone::Warning, lines, 3));
+                self.send(Action::Toast(Toast::new(Tone::Warning, lines, 3)));
                 true
             }
             Verdict::Block(reason) => {
-                self.toasts.push(blocked_toast(reason, instead(reason)));
+                self.send(Action::Toast(blocked_toast(reason, instead(reason))));
                 self.message = Some(format!("{} was not run", reason.what()));
                 false
             }
@@ -219,8 +220,7 @@ impl App {
             && let Some(first) = actions.first()
             && let Verdict::Block(reason) = self.verdict(effect(first))
         {
-            self.toasts
-                .push(blocked_toast(reason, instead(first, reason)));
+            self.send(Action::Toast(blocked_toast(reason, instead(first, reason))));
             let keys = self
                 .keys
                 .keymaps()
@@ -281,13 +281,16 @@ fn blocked_toast(reason: Reason, instead: &str) -> Toast {
 
 #[cfg(test)]
 mod tests {
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
     use std::sync::Mutex;
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     use super::*;
+    use crate::app::tests::toasts;
     use crate::git::app::tests::{goto, keys, recv, status_app};
     use crate::git::fake::Call;
     use crate::git::guard::{JjState, Level};
@@ -339,7 +342,8 @@ mod tests {
 
     fn render_at(app: &mut App, width: u16, height: u16) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|f| app.draw(f, f.area())).unwrap();
+        let theme = app.theme.clone();
+        terminal.draw(|f| app.draw(f, f.area(), &theme)).unwrap();
         terminal.backend().clone()
     }
 
@@ -362,7 +366,7 @@ mod tests {
         keys(&mut app, "b");
         let top = render_at(&mut app, 80, 23);
         for _ in 0..20 {
-            app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            app.handle_key(&KeyPress::new(KeyCode::Down, KeyModifiers::NONE));
         }
         assert!(app.transient.is_open(), "scrolling keeps the menu open");
         insta::assert_snapshot!(format!("{top}\n{}", render_at(&mut app, 80, 23)));
@@ -383,13 +387,14 @@ mod tests {
 
     #[test]
     fn warn_runs_it_with_a_warning() {
-        let (mut app, _fake, _rx) = status_app();
+        let (mut app, _fake, rx) = status_app();
         colocated(&mut app, Level::Warn, Arc::default());
         keys(&mut app, "r");
         assert!(app.transient.is_open());
         keys(&mut app, "e");
-        assert_eq!(app.toasts.len(), 1);
-        assert_eq!(app.toasts[0].tone, Tone::Warning);
+        let toasts = toasts(&rx);
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].tone, Tone::Warning);
     }
 
     #[test]
@@ -409,7 +414,7 @@ mod tests {
 
     #[test]
     fn conflicts_in_jj_leave_git_only_reading() {
-        let (mut app, fake, _rx) = status_app();
+        let (mut app, fake, rx) = status_app();
         let jj = Arc::new(FakeJjSide {
             conflicted: true,
             ..Default::default()
@@ -419,7 +424,7 @@ mod tests {
         keys(&mut app, "s");
         assert!(fake.calls().is_empty());
         assert!(
-            app.toasts[0].lines[0]
+            toasts(&rx)[0].lines[0]
                 .to_string()
                 .starts_with("✗ jj has conflicts")
         );
@@ -446,13 +451,13 @@ mod tests {
 
     #[test]
     fn opening_the_rebase_menu_is_refused_with_a_toast() {
-        let (mut app, _fake, _rx) = status_app();
+        let (mut app, _fake, rx) = status_app();
         colocated(&mut app, Level::Strict, Arc::default());
         keys(&mut app, "r");
         assert!(!app.transient.is_open());
         assert_eq!(app.message.as_deref(), Some("r: rebase was not run"));
         assert_eq!(
-            app.toasts[0].lines[0].to_string(),
+            toasts(&rx)[0].lines[0].to_string(),
             "✗ git rebase is blocked in a colocated jj repo"
         );
     }

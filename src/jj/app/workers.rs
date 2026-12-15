@@ -4,6 +4,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::app::Action;
 use crate::jj::app::BufferKind;
 use crate::jj::app::build;
 use crate::jj::app::command::Command;
@@ -202,13 +203,13 @@ impl App {
     /// undoes it.
     fn toast_outcome(&mut self, outcome: &Outcome, took: Duration) {
         let undo = self.keys.keymaps().global.keys_for(Command::Undo);
-        self.toasts.push(Toast::finished(
+        self.send(Action::Toast(Toast::finished(
             &outcome.cmd,
             outcome.status,
             &outcome.output,
             took,
             undo.as_deref(),
-        ));
+        )));
     }
 
     /// An operation landed, ours or another process's: refresh the status

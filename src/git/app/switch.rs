@@ -1,7 +1,7 @@
 //! `g t` in the git backend: what it carries to jj, and landing what jj
 //! carried here once the buffer it lands in has been read.
 
-use crate::app::{Anchor, Carry, View, landed};
+use crate::app::{Action, Anchor, Carry, View, landed};
 use crate::git::op::{LogOptions, Rev, RevQuery};
 
 use super::ops::log::LogAction;
@@ -79,13 +79,14 @@ impl App {
             }),
             _ => false,
         };
-        self.toasts.push(landed("git", &carry, found));
+        self.send(Action::Toast(landed("git", &carry, found)));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tests::toasts;
     use crate::git::app::tests::{goto, recv, status_app};
 
     #[test]
@@ -118,7 +119,7 @@ mod tests {
         let line = app.buffers[0].pane.current().unwrap().line.to_string();
         assert!(line.contains("b.txt"), "{line}");
         assert_eq!(
-            app.toasts.pop().unwrap().lines[0].to_string(),
+            toasts(&rx).pop().unwrap().lines[0].to_string(),
             "⇄ switched to git · point kept on b.txt"
         );
     }
@@ -136,7 +137,7 @@ mod tests {
         app.update(ev);
         assert_eq!(app.buffers[0].pane.cursor, 0);
         assert_eq!(
-            app.toasts.pop().unwrap().lines[0].to_string(),
+            toasts(&rx).pop().unwrap().lines[0].to_string(),
             "⇄ switched to git · git has no op log, showing status · 01234567 is not here, point at the top"
         );
     }

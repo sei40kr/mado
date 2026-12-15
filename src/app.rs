@@ -25,13 +25,14 @@ use crate::jj::types::{LogRow, RevEntry};
 use crate::theme::Theme;
 use crate::ui::command::Shared;
 use crate::ui::component::{Component, Handled};
-use crate::ui::keymap::{Keymaps, normalize};
+use crate::ui::keymap::{KeyPress, Keymaps, normalize};
 use crate::ui::toast::{Toast, Toasts, Tone};
 use crate::ui::top_bar::{Segment, TopBar};
 use crate::{event, git, jj};
 
 /// Everything the main loop drains: terminal input, the repository
-/// watcher, and each backend's worker completions.
+/// watcher, each backend's worker completions, and what a backend tells
+/// the session.
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)] // events are few and short-lived
 pub enum AppEvent {
@@ -41,12 +42,53 @@ pub enum AppEvent {
     RepoChanged,
     Jj(jj::app::Event),
     Git(git::app::Event),
+    Action(Action),
+}
+
+/// What a backend tells the session, sent on the event channel from
+/// wherever in the backend it happens.
+#[derive(Debug)]
+pub enum Action {
+    Quit,
+    /// `g t`.
+    SwitchBackend,
+    Toast(Toast),
+    /// Text for the system clipboard.
+    Copy(String),
+    /// A command waits to take the terminal (`$EDITOR`, a diff editor):
+    /// lend it and call `Session::run_editor`.
+    Suspend,
 }
 
 /// The version control system the session drives the repository through.
 pub enum Backend {
     Jj(jj::app::App),
     Git(git::app::App),
+}
+
+impl Component for Backend {
+    type Msg = ();
+
+    fn handle_key(&mut self, key: &KeyPress) -> Handled<()> {
+        match self {
+            Backend::Jj(app) => app.handle_key(key),
+            Backend::Git(app) => app.handle_key(key),
+        }
+    }
+
+    fn next_frame(&self, now: Instant) -> Option<Duration> {
+        match self {
+            Backend::Jj(app) => app.next_frame(now),
+            Backend::Git(app) => app.next_frame(now),
+        }
+    }
+
+    fn draw(&mut self, f: &mut Frame, area: Rect, theme: &Theme) {
+        match self {
+            Backend::Jj(app) => app.draw(f, area, theme),
+            Backend::Git(app) => app.draw(f, area, theme),
+        }
+    }
 }
 
 type Watcher = Option<Debouncer<RecommendedWatcher>>;
@@ -273,39 +315,29 @@ impl Session {
             AppEvent::RepoChanged => self.on_repo_changed(),
             AppEvent::Jj(event) => self.on_jj(event),
             AppEvent::Git(event) => self.on_git(event),
+            AppEvent::Action(action) => self.on_action(action),
         }
-        self.collect_toasts();
+        self.toasts.expire(Instant::now());
     }
 
-    /// ESC first dismisses the toasts, unless the backend has a use for it
-    /// (a menu, a prompt, a pending key sequence).
+    /// The backend first; an ESC nothing in it takes closes the toasts.
     fn on_key(&mut self, key: KeyEvent) {
-        if key.kind == KeyEventKind::Press
-            && !self.takes_esc()
-            && matches!(self.toasts.handle_key(&normalize(&key)), Handled::Consumed)
-        {
+        if key.kind != KeyEventKind::Press {
             return;
         }
-        match &mut self.backend {
-            Backend::Jj(app) => app.on_key(key),
-            Backend::Git(app) => app.on_key(key),
-        }
-        if self.take_switch_request() {
-            self.switch_backend();
+        let key = normalize(&key);
+        if let Handled::Ignored = self.backend.handle_key(&key) {
+            self.toasts.handle_key(&key);
         }
     }
 
-    fn takes_esc(&self) -> bool {
-        match &self.backend {
-            Backend::Jj(app) => app.takes_esc(),
-            Backend::Git(app) => app.takes_esc(),
-        }
-    }
-
-    fn take_switch_request(&mut self) -> bool {
-        match &mut self.backend {
-            Backend::Jj(app) => std::mem::take(&mut app.switch_requested),
-            Backend::Git(app) => std::mem::take(&mut app.switch_requested),
+    /// The main loop keeps what needs the terminal (quitting, copying,
+    /// lending it) for itself.
+    fn on_action(&mut self, action: Action) {
+        match action {
+            Action::Toast(toast) => self.toasts.push(toast),
+            Action::SwitchBackend => self.switch_backend(),
+            Action::Quit | Action::Copy(_) | Action::Suspend => {}
         }
     }
 
@@ -378,35 +410,20 @@ impl Session {
         }
     }
 
-    /// Move the toasts the backend raised onto the stack.
-    fn collect_toasts(&mut self) {
-        let raised = match &mut self.backend {
-            Backend::Jj(app) => std::mem::take(&mut app.toasts),
-            Backend::Git(app) => std::mem::take(&mut app.toasts),
-        };
-        for toast in raised {
-            self.toasts.push(toast);
-        }
-        self.toasts.expire(Instant::now());
-    }
-
     pub fn toast(&mut self, toast: Toast) {
         self.toasts.push(toast);
     }
 
     /// How long the main loop may wait for an event before it redraws:
-    /// it ticks only while a command runs (the spinner) or a toast waits
-    /// to leave.
+    /// until the backend's or the toasts' next frame, the soonest, if
+    /// either has one (a spinner, a toast waiting to leave).
     pub fn tick_interval(&self) -> Option<Duration> {
-        let busy = match &self.backend {
-            Backend::Jj(app) => app.busy.is_some(),
-            Backend::Git(app) => app.busy.is_some(),
-        };
-        let expiry = self.toasts.next_frame(Instant::now());
-        match (busy, expiry) {
-            (true, e) => Some(e.map_or(SPIN, |e| e.min(SPIN))),
-            (false, e) => e.map(|e| e.max(Duration::from_millis(10))),
-        }
+        let now = Instant::now();
+        [self.backend.next_frame(now), self.toasts.next_frame(now)]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|wait| wait.max(Duration::from_millis(10)))
     }
 
     /// Nothing arrived within `tick_interval`.
@@ -454,29 +471,10 @@ impl Session {
             },
         };
         bar.draw(f, top, theme);
-        match &mut self.backend {
-            Backend::Jj(app) => app.draw(f, rest),
-            Backend::Git(app) => app.draw(f, rest),
-        }
+        self.backend.draw(f, rest, theme);
         self.toasts.draw(f, rest, theme);
         if self.setup.wide_symbols {
             crate::ui::widen::widen(f.buffer_mut(), area);
-        }
-    }
-
-    pub fn should_quit(&self) -> bool {
-        match &self.backend {
-            Backend::Jj(app) => app.should_quit,
-            Backend::Git(app) => app.should_quit,
-        }
-    }
-
-    /// Text to place on the system clipboard; the main loop owns the
-    /// terminal, so it performs the copy.
-    pub fn take_clipboard_request(&mut self) -> Option<String> {
-        match &mut self.backend {
-            Backend::Jj(app) => app.take_clipboard_request(),
-            Backend::Git(app) => app.take_clipboard_request(),
         }
     }
 
@@ -487,22 +485,13 @@ impl Session {
         }
     }
 
-    /// Whether a command waits to take over the terminal (`run_editor`).
-    pub fn wants_terminal(&self) -> bool {
-        match &self.backend {
-            Backend::Jj(app) => app.wants_terminal(),
-            Backend::Git(app) => app.wants_terminal(),
-        }
-    }
-
-    /// Run the command waiting for the terminal; the caller has left the
-    /// TUI and restores it afterwards.
+    /// Run the command waiting for the terminal (`Action::Suspend`); the
+    /// caller has lent it and takes it back afterwards.
     pub fn run_editor(&mut self) {
         match &mut self.backend {
             Backend::Jj(app) => app.run_editor(),
             Backend::Git(app) => app.run_editor(),
         }
-        self.collect_toasts();
     }
 }
 
@@ -546,9 +535,6 @@ fn refusal(repo: &Repo, target: Choice) -> Option<(Toast, String)> {
     Some((toast, message))
 }
 
-/// The spinner's frame time.
-const SPIN: Duration = Duration::from_millis(80);
-
 fn switch_key<K, C: crate::ui::command::Command>(keymaps: &Keymaps<K, C>) -> Option<String> {
     keymaps.global.keys_for(C::from(Shared::SwitchBackend))
 }
@@ -568,6 +554,7 @@ pub fn warnings_toast(warnings: &[String]) -> Option<Toast> {
 pub(crate) mod tests {
     use std::time::Duration;
 
+    use crossbeam_channel::Receiver;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -608,6 +595,35 @@ pub(crate) mod tests {
         }
     }
 
+    /// What a backend told the session, taken off `rx` in the order sent;
+    /// the workers' events are dropped.
+    pub(crate) fn actions(rx: &Receiver<AppEvent>) -> Vec<Action> {
+        rx.try_iter()
+            .filter_map(|ev| match ev {
+                AppEvent::Action(action) => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The toasts among `actions(rx)`.
+    pub(crate) fn toasts(rx: &Receiver<AppEvent>) -> Vec<Toast> {
+        actions(rx)
+            .into_iter()
+            .filter_map(|action| match action {
+                Action::Toast(toast) => Some(toast),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Feed the session what waits on `rx`, as the main loop would.
+    pub(crate) fn pump(session: &mut Session, rx: &Receiver<AppEvent>) {
+        while let Ok(ev) = rx.try_recv() {
+            session.update(ev);
+        }
+    }
+
     pub(crate) fn render(session: &mut Session, width: u16, height: u16) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|f| session.draw(f)).unwrap();
@@ -639,15 +655,20 @@ pub(crate) mod tests {
         insta::assert_snapshot!(render(&mut session, 80, 16));
     }
 
+    /// Type `keys`, each followed by what the backend sent.
+    fn press(session: &mut Session, rx: &Receiver<AppEvent>, keys: &str) {
+        for key in parse_keys(keys).unwrap() {
+            session.update(AppEvent::Key(KeyEvent::new(key.code, key.mods)));
+            pump(session, rx);
+        }
+    }
+
     #[test]
-    fn esc_dismisses_toasts_before_it_reaches_the_backend() {
-        let (app, _fake, _rx) = git::app::tests::status_app();
+    fn esc_reaches_the_backend_before_the_toasts() {
+        let (app, _fake, rx) = git::app::tests::status_app();
         let mut session = session(colocated(), Backend::Git(app));
         session.toast(Toast::sticky(Tone::Error, vec![Line::from("boom")]));
-        session.update(AppEvent::Key(KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::NONE,
-        )));
+        press(&mut session, &rx, "c");
         // The commit menu is open: ESC closes it and the toast stays.
         session.update(AppEvent::Key(esc()));
         assert!(!session.toasts.is_empty());
@@ -655,40 +676,40 @@ pub(crate) mod tests {
             unreachable!()
         };
         assert!(!app.transient.is_open());
+        // So does an active search: ESC clears it.
+        press(&mut session, &rx, "/ a RET");
+        session.update(AppEvent::Key(esc()));
+        assert!(!session.toasts.is_empty());
+        let Backend::Git(app) = &session.backend else {
+            unreachable!()
+        };
+        assert_eq!(app.search.query(), None);
         session.update(AppEvent::Key(esc()));
         assert!(session.toasts.is_empty());
         assert_eq!(session.tick_interval(), None);
     }
 
-    /// The keys mado adds (`g t`, `$`) and the shared ones mean the same
-    /// in both backends, and a shared name resolves in both.
-    fn press(session: &mut Session, keys: &str) {
-        for key in parse_keys(keys).unwrap() {
-            session.update(AppEvent::Key(KeyEvent::new(key.code, key.mods)));
-        }
-    }
-
     #[test]
     fn g_t_in_a_plain_git_repo_stays_in_git_and_says_why() {
-        let (app, _fake, _rx) = git::app::tests::status_app();
+        let (app, _fake, rx) = git::app::tests::status_app();
         let repo = Repo::Git {
             root: "/src/plain".into(),
         };
         let mut session = session(repo, Backend::Git(app));
-        press(&mut session, "g t");
+        press(&mut session, &rx, "g t");
         assert!(matches!(session.backend, Backend::Git(_)));
         insta::assert_snapshot!(render(&mut session, 80, 16));
     }
 
     #[test]
     fn g_t_in_a_jj_repo_without_git_hints_at_colocation() {
-        let (app, _fake, _rx) = jj::app::tests::app();
+        let (app, _fake, rx) = jj::app::tests::app();
         let repo = Repo::Jj {
             root: "/src/solo".into(),
             colocated: false,
         };
         let mut session = session(repo, Backend::Jj(app));
-        press(&mut session, "g t");
+        press(&mut session, &rx, "g t");
         assert!(matches!(session.backend, Backend::Jj(_)));
         let toast: Vec<String> = session
             .toasts
@@ -732,6 +753,8 @@ pub(crate) mod tests {
         assert!(!Anchor::Commit("8d7c6b5".into()).is_commit(""));
     }
 
+    /// The keys mado adds (`g t`, `$`) and the shared ones mean the same
+    /// in both backends, and a shared name resolves in both.
     #[test]
     fn shared_commands_bind_alike_in_both_backends() {
         let git = git::app::command::default_keymaps();

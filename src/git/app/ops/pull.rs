@@ -166,6 +166,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::testing::answer;
+    use crate::ui::component::Component;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -189,7 +190,8 @@ mod tests {
         let (mut app, _fake, _rx) = status_app();
         keys(&mut app, "F-r");
         let mut terminal = Terminal::new(TestBackend::new(72, 22)).unwrap();
-        terminal.draw(|f| app.draw(f, f.area())).unwrap();
+        let theme = app.theme.clone();
+        terminal.draw(|f| app.draw(f, f.area(), &theme)).unwrap();
         insta::assert_snapshot!(terminal.backend());
     }
 

@@ -3,6 +3,7 @@
 //! abandons a revision or restores (discards) a working-copy file depending
 //! on where point is.
 
+use crate::app::Action;
 use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::app::{BufferKind, build};
 use crate::jj::op::{LogQuery, LogScope, Restore, Revset};
@@ -30,7 +31,7 @@ impl App {
             _ => self.rev_at_point().to_string(),
         };
         self.message = Some(format!("copied: {rev}"));
-        self.clipboard_request = Some(rev);
+        self.send(Action::Copy(rev));
     }
 
     /// Copy the value under point to the system clipboard (magit-copy-section-value,
@@ -51,7 +52,7 @@ impl App {
             }
         };
         self.message = Some(format!("copied: {value}"));
-        self.clipboard_request = Some(value);
+        self.send(Action::Copy(value));
     }
 
     pub(super) fn visit_at_point(&mut self) {

@@ -401,6 +401,8 @@ mod tests {
     use crate::jj::app::command::Menu;
     use crate::jj::app::draw::tests::{canvas_parts, render_at};
     use crate::jj::fake::Call;
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
 
     use super::*;
 
@@ -471,11 +473,11 @@ mod tests {
     /// The canvas's status buffer with the destination picker open for
     /// `-s` at point, `typed` in its prompt.
     fn picking(typed: &str) -> App {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         let (mut app, _fake, _rx) = canvas_parts();
         app.rebase_action(RebaseKind::WithDescendants, EmptiedCommits::Keep);
         for c in typed.chars() {
-            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            app.handle_key(&KeyPress::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
         app
     }

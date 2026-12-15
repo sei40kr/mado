@@ -1,7 +1,7 @@
 //! `g t` in the jj backend: what it carries to git, and landing what git
 //! carried here once the buffer it lands in has been read.
 
-use crate::app::{Anchor, Carry, View, landed};
+use crate::app::{Action, Anchor, Carry, View, landed};
 use crate::jj::app::menu::TransientAction;
 use crate::jj::op::{LogQuery, LogScope, Revset};
 use crate::jj::types::LogRow;
@@ -96,7 +96,7 @@ impl App {
             }),
             _ => false,
         };
-        self.toasts.push(landed("jj", &carry, found));
+        self.send(Action::Toast(landed("jj", &carry, found)));
     }
 }
 
@@ -105,7 +105,10 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crossbeam_channel::Receiver;
+
     use crate::app::AppEvent;
+    use crate::app::tests::toasts;
     use crate::jj::app::build::tests::rev;
     use crate::jj::app::tests::app;
     use crate::jj::op::{CommitId, RepoPath};
@@ -126,7 +129,7 @@ mod tests {
         }
     }
 
-    fn landed_on(carry: Carry) -> App {
+    fn landed_on(carry: Carry) -> (App, Receiver<AppEvent>) {
         let (mut app, _fake, rx) = app();
         app.land(carry);
         app.refresh();
@@ -136,12 +139,12 @@ mod tests {
             panic!("expected the snapshot read");
         };
         app.on_snapshot(generation, Ok(snapshot()));
-        app
+        (app, rx)
     }
 
     #[test]
     fn a_git_commit_lands_on_its_jj_change() {
-        let mut app = landed_on(Carry {
+        let (app, rx) = landed_on(Carry {
             view: View::Status,
             at: Some(Anchor::Commit("8d7c6b5".into())),
             unmatched: None,
@@ -149,7 +152,7 @@ mod tests {
         let line = app.buffers[0].pane.current().unwrap().line.to_string();
         assert!(line.contains("feat: transient menus"), "{line}");
         assert_eq!(
-            app.toasts.pop().unwrap().lines[0].to_string(),
+            toasts(&rx).pop().unwrap().lines[0].to_string(),
             "⇄ switched to jj · point kept on 8d7c6b5"
         );
         // And back: the change at point carries its commit id.
@@ -158,7 +161,7 @@ mod tests {
 
     #[test]
     fn a_git_file_lands_on_the_same_file() {
-        let app = landed_on(Carry {
+        let (app, _rx) = landed_on(Carry {
             view: View::Status,
             at: Some(Anchor::File("src/ui/render.rs".into())),
             unmatched: None,

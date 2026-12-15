@@ -10,7 +10,7 @@ use std::io::{Write, stdout};
 use anyhow::Result;
 use crossbeam_channel::RecvTimeoutError;
 
-use mado::app::{AppEvent, Session, Setup, warnings_toast};
+use mado::app::{Action, AppEvent, Session, Setup, warnings_toast};
 use mado::jj::op::Revset;
 
 fn main() -> Result<()> {
@@ -174,34 +174,49 @@ fn run(
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             },
         };
-        match first {
-            Some(ev) => session.update(ev),
-            None => session.tick(),
+        if first.is_none() {
+            session.tick();
         }
         // Coalesce whatever else is queued before redrawing.
-        while let Ok(ev) = rx.try_recv() {
-            session.update(ev);
-        }
-
-        if let Some(text) = session.take_clipboard_request()
-            && let Err(e) = clipboard::copy(&text)
+        for ev in first
+            .into_iter()
+            .chain(std::iter::from_fn(|| rx.try_recv().ok()))
         {
-            session.set_message(format!("copy failed: {e}"));
+            if !step(ev, tui, session, images.as_deref_mut())? {
+                return Ok(());
+            }
         }
-        if session.wants_terminal() {
+    }
+}
+
+/// Apply `ev`, taking the actions that need the terminal here; `false`
+/// once it says to quit.
+fn step(
+    ev: AppEvent,
+    tui: &mut tui::Tui,
+    session: &mut Session,
+    images: Option<&mut kitty::Transmitter>,
+) -> Result<bool> {
+    match ev {
+        AppEvent::Action(Action::Quit) => return Ok(false),
+        AppEvent::Action(Action::Copy(text)) => {
+            if let Err(e) = clipboard::copy(&text) {
+                session.set_message(format!("copy failed: {e}"));
+            }
+        }
+        AppEvent::Action(Action::Suspend) => {
             // Leaving the alternate screen may drop its images; send them
             // again after.
-            if let Some(images) = images.as_deref_mut() {
+            if let Some(images) = images {
                 tui.terminal.backend_mut().write_all(&images.clear())?;
             }
             tui.suspend()?;
             session.run_editor();
             tui.resume()?;
         }
-        if session.should_quit() {
-            return Ok(());
-        }
+        ev => session.update(ev),
     }
+    Ok(true)
 }
 
 /// Warnings for the tools `repo` uses that are older than mado is tested

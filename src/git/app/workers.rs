@@ -4,6 +4,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::app::Action;
 use crate::git::app::BufferKind;
 use crate::git::app::build;
 use crate::git::op::{LogQuery, Rev};
@@ -190,13 +191,13 @@ impl App {
     }
 
     fn toast_outcome(&mut self, outcome: &Outcome, took: Duration) {
-        self.toasts.push(Toast::finished(
+        self.send(Action::Toast(Toast::finished(
             &outcome.cmd,
             outcome.status,
             &outcome.output,
             took,
             None,
-        ));
+        )));
     }
 
     pub(super) fn after_mutation(&mut self) {

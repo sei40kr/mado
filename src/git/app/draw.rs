@@ -16,7 +16,8 @@ impl App {
         self.buffers.last().map_or("", |b| b.title.as_str())
     }
 
-    pub fn draw(&mut self, f: &mut Frame, area: Rect) {
+    /// The buffer in front with what is open over it, in `area`.
+    pub(super) fn draw_screen(&mut self, f: &mut Frame, area: Rect) {
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
         let buffer = kind.mode_name();
         let hints = self.hints_at_point();
@@ -63,6 +64,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::ui::component::Component;
+    use crate::ui::keymap::KeyPress;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -85,7 +88,8 @@ mod tests {
 
     fn render_at(app: &mut App, width: u16, height: u16) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|f| app.draw(f, f.area())).unwrap();
+        let theme = app.theme.clone();
+        terminal.draw(|f| app.draw(f, f.area(), &theme)).unwrap();
         terminal.backend().clone()
     }
 
@@ -379,7 +383,7 @@ mod tests {
     #[test]
     fn log_as_the_canvas_draws_it() {
         use crate::git::types::{CommitDetails, FileStat};
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         let (mut app, fake, rx) = app();
         fake.set_snapshot(canvas_snapshot());
         canvas_status(&mut app, &rx);
@@ -410,7 +414,7 @@ mod tests {
         );
 
         // The first TAB reads the details through the port, then opens.
-        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(&KeyPress::new(KeyCode::Tab, KeyModifiers::NONE));
         let ev = recv(&rx);
         app.update(ev);
 
@@ -425,7 +429,7 @@ mod tests {
     fn log_with_the_image_graph() {
         use crate::git::types::{CommitDetails, FileStat};
         use crate::ui::graph_image;
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         let (mut app, fake, rx) = app();
         app.theme.graph_image = true;
         fake.set_snapshot(canvas_snapshot());
@@ -444,7 +448,7 @@ mod tests {
         let ev = recv(&rx);
         app.update(ev);
         goto(&mut app, "4e5d6f7");
-        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(&KeyPress::new(KeyCode::Tab, KeyModifiers::NONE));
         let ev = recv(&rx);
         app.update(ev);
 
@@ -537,14 +541,14 @@ mod tests {
     #[test]
     fn new_branch_prompt_as_the_canvas_draws_it() {
         use crate::git::op::{Rev, RevQuery};
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         let (mut app, fake, rx) = app();
         fake.set_snapshot(canvas_snapshot());
         canvas_status(&mut app, &rx);
         fake.set_refs(canvas_refs());
         fake.set_rev(RevQuery::Short(Rev::parse("main").unwrap()), "a1b2c3d");
         crate::git::app::tests::keys(&mut app, "bcmain");
-        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(&KeyPress::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.prompt.input().unwrap().state.text.is_empty());
         let placeholder = render_at(&mut app, 80, 30);
         assert!(format!("{placeholder:?}").contains("feat/search-ui"));

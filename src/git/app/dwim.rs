@@ -2,6 +2,7 @@
 //! whatever section is at point; the bottom bar's hints say what they would
 //! do there.
 
+use crate::app::Action;
 use crate::git::op::{ApplyTo, Op, Pathspec, Rev};
 use crate::git::patch::{self, LineOp};
 use crate::git::types::{DiffArea, FileDiff};
@@ -439,6 +440,6 @@ impl App {
 
     fn copy(&mut self, value: String) {
         self.message = Some(format!("copied: {value}"));
-        self.clipboard_request = Some(value);
+        self.send(Action::Copy(value));
     }
 }

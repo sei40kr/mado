@@ -37,10 +37,6 @@ impl<K: Eq + Hash + Copy, C: Command> KeySeq<K, C> {
         &self.keymaps
     }
 
-    pub fn is_pending(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
     /// The sequence typed over a buffer of `kind`, whose keymap shadows the
     /// global one.
     pub fn at(&mut self, kind: K) -> At<'_, K, C> {
