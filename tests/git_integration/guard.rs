@@ -136,11 +136,11 @@ fn blocked_operations_leave_the_repository_as_it_was() {
     let head = repo.id("HEAD");
     let (mut app, _rx) = app(&repo);
     keys(&mut app, "r");
-    assert!(app.transient.is_none());
+    assert!(!app.transient.is_open());
     assert_eq!(app.message.as_deref(), Some("r: rebase was not run"));
     // Checkout, from the branch menu that stays open for what it allows.
     keys(&mut app, "bb");
-    assert!(app.transient.is_some());
+    assert!(app.transient.is_open());
     assert!(!app.prompt.is_open(), "no picker opened");
     assert_eq!(repo.id("HEAD"), head);
 }

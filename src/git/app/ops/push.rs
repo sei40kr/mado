@@ -447,6 +447,6 @@ mod tests {
         fake.set_list(List::LocalBranches, &["main"]);
         keys(&mut app, "pC");
         answer(&mut app, "main");
-        assert_eq!(app.transient.as_ref().unwrap().title(), "Configure branch");
+        assert_eq!(app.transient.menu().unwrap().title(), "Configure branch");
     }
 }

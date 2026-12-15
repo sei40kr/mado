@@ -10,9 +10,8 @@ use ratatui::text::Line;
 use crate::git::guard::{Effect, Guarded, JjSide, Policy, Reason, Verdict};
 use crate::git::op::{Op, Push, Refspec, ResetMode, Sequencer};
 use crate::git::{Git, GitError, Outcome};
-use crate::ui::render::Gating;
 use crate::ui::toast::{Toast, Tone};
-use crate::ui::transient::{Gate, OpenMenu};
+use crate::ui::transient::{Gate, Gating, OpenMenu};
 
 use super::App;
 use super::command::{Command, Menu, TodoCmd};
@@ -367,7 +366,7 @@ mod tests {
         for _ in 0..20 {
             app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         }
-        assert!(app.transient.is_some(), "scrolling keeps the menu open");
+        assert!(app.transient.is_open(), "scrolling keeps the menu open");
         insta::assert_snapshot!(format!("{top}\n{}", render_at(&mut app, 80, 23)));
     }
 
@@ -376,7 +375,7 @@ mod tests {
         let (mut app, fake, _rx) = status_app();
         colocated(&mut app, Level::Strict, Arc::default());
         keys(&mut app, "bk");
-        assert!(app.transient.is_some());
+        assert!(app.transient.is_open());
         assert_eq!(
             app.message.as_deref(),
             Some("git branch delete was not run")
@@ -389,7 +388,7 @@ mod tests {
         let (mut app, _fake, _rx) = status_app();
         colocated(&mut app, Level::Warn, Arc::default());
         keys(&mut app, "r");
-        assert!(app.transient.is_some());
+        assert!(app.transient.is_open());
         keys(&mut app, "e");
         assert_eq!(app.toasts.len(), 1);
         assert_eq!(app.toasts[0].tone, Tone::Warning);
@@ -428,7 +427,7 @@ mod tests {
         );
         // Reading still works.
         keys(&mut app, "l");
-        assert!(app.transient.is_some());
+        assert!(app.transient.is_open());
     }
 
     #[test]
@@ -452,7 +451,7 @@ mod tests {
         let (mut app, _fake, _rx) = status_app();
         colocated(&mut app, Level::Strict, Arc::default());
         keys(&mut app, "r");
-        assert!(app.transient.is_none());
+        assert!(!app.transient.is_open());
         assert_eq!(app.message.as_deref(), Some("r: rebase was not run"));
         assert_eq!(
             app.toasts[0].lines[0].to_string(),

@@ -20,9 +20,8 @@ use crate::ui::input::{InputMode, InputState};
 use crate::ui::key_seq::WhichKey;
 use crate::ui::keymap::format_keys;
 use crate::ui::pane::Pane;
-pub use crate::ui::sheet::SheetGroup;
-use crate::ui::sheet::{self, Sheet, command_line, key_hint, layout_groups};
-use crate::ui::transient::{Gate, OpenMenu};
+use crate::ui::sheet::{self, Sheet, key_hint};
+use crate::ui::transient::Shown;
 use crate::ui::wrap;
 
 /// The bottom bar's pill: the backend's name in its colour, then the mode.
@@ -54,39 +53,15 @@ pub struct Screen<'a, V, A, P> {
     /// Keys typed so far of a multi-key sequence and what may follow.
     pub which_key: WhichKey<'a>,
     pub input: Option<&'a InputState>,
-    pub transient: Option<&'a dyn OpenMenu<A>>,
+    pub transient: Option<Shown<'a, A>>,
     /// The menu an open prompt came from, kept dimmed above it.
-    pub behind: Option<&'a dyn OpenMenu<A>>,
-    /// The policy gating the menu's actions; `None` opens them all.
-    pub gating: Option<Gating<'a, A>>,
-    /// What the backend adds to the open menu's sheet.
-    pub extras: MenuExtras,
+    pub behind: Option<Shown<'a, A>>,
     /// Keys and what they would do at point, for the bottom bar.
     pub hints: Vec<(String, String)>,
     pub confirm: Option<&'a mut Confirm<P>>,
     pub busy: Option<&'a str>,
     pub message: Option<&'a str>,
     pub help: Option<&'a mut Help>,
-}
-
-/// What a backend adds to an open menu's sheet.
-#[derive(Default)]
-pub struct MenuExtras {
-    /// Beside the title: what the menu acts on.
-    pub subject: Option<Line<'static>>,
-    /// A column of its own beside the menu's groups.
-    pub aside: Option<SheetGroup>,
-    /// The command the menu is assembling, for the sheet's last line.
-    pub preview: Option<String>,
-}
-
-/// A policy over which menu actions may run (the git guard).
-pub struct Gating<'a, A> {
-    /// Beside the menu's title: "guard strict".
-    pub badge: String,
-    /// The menu's first line: what a blocked action would break.
-    pub note: Line<'static>,
-    pub gate: &'a dyn Fn(&A) -> Gate,
 }
 
 /// Draw `s` into `area`, the screen below the top bar.
@@ -139,70 +114,26 @@ fn overlay<V, A, P>(s: &mut Screen<V, A, P>, main: Rect) -> (Vec<(Sheet, bool)>,
         return (vec![(line.clone(), false)], false);
     }
     if let Some(input) = s.input {
-        let menu = s.behind.map(|m| m.title());
+        let menu = s.behind.as_ref().map(|m| m.menu.title());
         let sheet = sheet::input_sheet(t, input, menu, s.pill.color, main.width, main.height);
         let mut sheets = vec![(sheet, false)];
         if input.mode == InputMode::Plain
-            && let Some(menu) = s.behind
+            && let Some(menu) = &s.behind
         {
             // Context only: keys go to the input, so it shows its top.
             let above = Sheet {
                 scroll: None,
-                ..menu_sheet(s, menu, main.width)
+                ..menu.sheet(t, main.width)
             };
             sheets.push((above, true));
         }
         return (sheets, true);
     }
-    if let Some(menu) = s.transient {
-        return (vec![(menu_sheet(s, menu, main.width), false)], true);
+    if let Some(menu) = &s.transient {
+        return (vec![(menu.sheet(t, main.width), false)], true);
     }
     let which_key = s.which_key.sheet(t, main.width).into_iter();
     (which_key.map(|sheet| (sheet, false)).collect(), false)
-}
-
-/// The open menu's sheet: its title (and what it acts on), the guard's
-/// badge and note, its groups laid out across the width, and the command it
-/// is assembling.
-fn menu_sheet<V, A, P>(s: &Screen<V, A, P>, menu: &dyn OpenMenu<A>, width: u16) -> Sheet {
-    let t = s.theme;
-    let mut title = vec![Span::styled(
-        menu.title().to_string(),
-        Style::new().fg(t.menu_title).bold(),
-    )];
-    if let Some(subject) = &s.extras.subject {
-        title.push(Span::raw(" "));
-        title.extend(subject.spans.iter().cloned());
-    }
-    let mut aside = Vec::new();
-    let mut body = Vec::new();
-    let groups = match &s.gating {
-        None => menu.render_groups(t, &|_| Gate::Open(None)),
-        Some(g) => {
-            aside.push(Span::styled("guard ", Style::new().dim()));
-            let level = g.badge.strip_prefix("guard ").unwrap_or(&g.badge);
-            aside.push(Span::styled(level.to_string(), Style::new().bold()));
-            aside.push(Span::styled(" · ", Style::new().dim()));
-            body.push(g.note.clone());
-            menu.render_groups(t, g.gate)
-        }
-    };
-    aside.extend(key_hint(t, "C-g", "quit"));
-    let mut groups = groups;
-    groups.extend(s.extras.aside.clone());
-    body.push(Line::default());
-    body.extend(layout_groups(&groups, width.saturating_sub(2) as usize));
-    if let Some(cmd) = &s.extras.preview {
-        body.push(Line::default());
-        body.push(command_line(t, cmd));
-    }
-    Sheet {
-        rule: s.pill.color,
-        title: Line::from(title),
-        aside: Line::from(aside),
-        body,
-        scroll: Some(menu.scroll()),
-    }
 }
 
 /// Whether the flat line at `i` belongs to the section at point: inside
@@ -587,7 +518,7 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
                 .map(|(k, w)| (k.to_string(), w.to_string()))
                 .collect()
         };
-        let hints = match (s.input, s.transient) {
+        let hints = match (s.input, &s.transient) {
             _ if s.confirm.is_some() => s.confirm.iter().flat_map(|c| c.keys()).collect(),
             _ if s.search_line.is_some() => {
                 fixed(&[("RET", "confirm, then n/N"), ("ESC", "back to origin")])
@@ -688,8 +619,8 @@ fn mode<V, A, P>(s: &Screen<V, A, P>) -> String {
         }
     } else if s.help.is_some() {
         "HELP".into()
-    } else if let Some(transient) = s.transient {
-        transient.title().to_uppercase()
+    } else if let Some(transient) = &s.transient {
+        transient.menu.title().to_uppercase()
     } else {
         s.pill.buffer.to_string()
     }
@@ -720,10 +651,10 @@ mod tests {
         use crate::ui::input::{Candidate, Input};
         use crate::ui::key_seq::WhichKey;
         use crate::ui::pane::Pane;
-        use crate::ui::render::{MenuExtras, Pill, Screen, draw};
+        use crate::ui::render::{Pill, Screen, draw};
         use crate::ui::search::Search;
         use crate::ui::section::Section;
-        use crate::ui::transient::{Group, Item, MenuDef, OpenMenu, TransientState};
+        use crate::ui::transient::{Group, Item, MenuDef, MenuExtras, Shown, TransientState};
 
         static BRANCH: MenuDef<(), ()> = MenuDef {
             title: "Branch",
@@ -828,8 +759,6 @@ mod tests {
                 input: None,
                 transient: None,
                 behind: None,
-                gating: None,
-                extras: MenuExtras::default(),
                 hints: vec![("s".into(), "stage".into()), ("?".into(), "help".into())],
                 confirm: None,
                 busy: None,
@@ -940,7 +869,12 @@ mod tests {
                 20,
                 Screen {
                     input: Some(&input.state),
-                    behind: Some(&menu as &dyn OpenMenu<()>),
+                    behind: Some(Shown {
+                        menu: &menu,
+                        gating: None,
+                        extras: &MenuExtras::default(),
+                        rule: t.pill_git,
+                    }),
                     ..screen(&t, Some(&mut p))
                 }
             ));

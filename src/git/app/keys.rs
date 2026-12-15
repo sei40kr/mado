@@ -38,48 +38,8 @@ impl App {
             }
             return;
         }
-        if let Some(transient) = self.transient.as_mut() {
-            match transient.on_key(&kp) {
-                TransientResult::Consumed => {}
-                TransientResult::Cancel => self.close_transient(),
-                TransientResult::Unbound => {
-                    self.message = Some("key not bound in this menu".into());
-                }
-                TransientResult::Prompt { key, desc, picker } => {
-                    // Prompt for the value over the still-open transient; the
-                    // submit callback hands it back to the menu to parse.
-                    // An empty answer clears the value.
-                    let flow = [transient.title(), desc];
-                    let on_submit = move |app: &mut App, value: String| {
-                        if let Some(t) = app.transient.as_mut()
-                            && let Err(e) = t.set_value(key, &value)
-                        {
-                            app.message = Some(e);
-                        }
-                    };
-                    let input = if picker {
-                        Input::picker(desc, self.arg_candidates(key), on_submit)
-                    } else {
-                        Input::plain(desc, on_submit)
-                    };
-                    self.prompt.open(input.crumbs(flow).allow_empty());
-                }
-                // The menu stays open to show the variable's new value.
-                TransientResult::Variable { action, .. } => {
-                    if self.permit_action(&action) {
-                        self.invoke_transient(action);
-                    }
-                }
-                // A blocked action leaves the menu open.
-                TransientResult::Invoke(action) => {
-                    if self.permit_action(&action) {
-                        let menu = self.transient.take();
-                        self.close_transient();
-                        self.invoke_transient(action);
-                        self.prompt.carry(menu);
-                    }
-                }
-            }
+        if self.transient.is_open() {
+            self.on_transient_key(&kp);
             return;
         }
 
@@ -90,6 +50,57 @@ impl App {
             Handled::Ignored => self.on_search_key(&kp),
             Handled::Consumed => {}
         }
+    }
+
+    /// The open menu takes every key and hands on what it cannot settle:
+    /// a value to ask for, an action to run.
+    fn on_transient_key(&mut self, kp: &KeyPress) {
+        let Handled::Emit(asked) = self.transient.handle_key(kp) else {
+            return;
+        };
+        match asked {
+            TransientResult::Unbound => self.message = Some("key not bound in this menu".into()),
+            TransientResult::Prompt { key, desc, picker } => self.ask_value(key, desc, picker),
+            // The menu stays open to show the variable's new value.
+            TransientResult::Variable { action, .. } => {
+                if self.permit_action(&action) {
+                    self.invoke_transient(action);
+                }
+            }
+            // A blocked action leaves the menu open.
+            TransientResult::Invoke(action) => {
+                if self.permit_action(&action) {
+                    let menu = self.transient.take();
+                    self.invoke_transient(action);
+                    self.prompt.carry(menu);
+                }
+            }
+            TransientResult::Consumed | TransientResult::Cancel => {}
+        }
+    }
+
+    /// Prompt for the value of the open menu's argument `key` over the
+    /// menu, which parses the answer; an empty one clears the value.
+    fn ask_value(&mut self, key: &'static str, desc: &'static str, picker: bool) {
+        let flow = self
+            .transient
+            .menu()
+            .map(|m| m.title())
+            .into_iter()
+            .chain([desc]);
+        let on_submit = move |app: &mut App, value: String| {
+            if let Some(menu) = app.transient.menu_mut()
+                && let Err(e) = menu.set_value(key, &value)
+            {
+                app.message = Some(e);
+            }
+        };
+        let input = if picker {
+            Input::picker(desc, self.arg_candidates(key), on_submit)
+        } else {
+            Input::plain(desc, on_submit)
+        };
+        self.prompt.open(input.crumbs(flow).allow_empty());
     }
 
     /// The open search line takes every key; otherwise ESC clears the

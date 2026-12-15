@@ -70,20 +70,14 @@ impl App {
         if !self.admit_menu(menu, &*opened) {
             return;
         }
-        self.transient = Some(opened);
-        self.menu = Some(menu);
-    }
-
-    pub(super) fn close_transient(&mut self) {
-        self.transient = None;
-        self.menu = None;
+        self.transient.open(menu, opened);
     }
 
     /// Candidates for the picker of the open menu's argument `key`. A
     /// free-text argument gets none; the picker still takes typed text.
     pub(super) fn arg_candidates(&self, key: &str) -> Vec<String> {
         let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect();
-        match (self.menu, key) {
+        match (self.transient.kind(), key) {
             (Some(Menu::Merge), "-A") => list(&["histogram", "minimal", "patience", "myers"]),
             (Some(Menu::Merge), "-S") => self.git.list(List::SigningKeys),
             (Some(Menu::CherryPick), "-m") => list(args::MAINLINES),
@@ -128,7 +122,7 @@ impl App {
     /// action that has a representative, its target the commit at point or
     /// a placeholder for what a picker or prompt would ask.
     pub(super) fn menu_preview(&self) -> Option<String> {
-        let menu = self.transient.as_ref()?;
+        let menu = self.transient.menu()?;
         let op = menu
             .actions()
             .into_iter()

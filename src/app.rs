@@ -654,7 +654,7 @@ pub(crate) mod tests {
         let Backend::Git(app) = &session.backend else {
             unreachable!()
         };
-        assert!(app.transient.is_none());
+        assert!(!app.transient.is_open());
         session.update(AppEvent::Key(esc()));
         assert!(session.toasts.is_empty());
         assert_eq!(session.tick_interval(), None);

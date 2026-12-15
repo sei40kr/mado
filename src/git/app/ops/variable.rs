@@ -120,7 +120,7 @@ impl App {
         }
         let prompt = format!("Set {}", state.var.key());
         // The flow names the menu the prompt is asked over.
-        let menu = self.transient.as_ref().map(|m| m.title().to_string());
+        let menu = self.transient.menu().map(|m| m.title().to_string());
         let flow = menu.into_iter().chain([prompt.clone()]);
         let var = state.var;
         let input = Input::picker(prompt, candidates, move |app, value| {
@@ -144,7 +144,7 @@ impl App {
             .unwrap_or_else(failed);
         if outcome.ok() {
             let fresh = self.git.variable(&var).unwrap_or_default();
-            if let Some(menu) = self.transient.as_mut() {
+            if let Some(menu) = self.transient.menu_mut() {
                 // A variable item takes any value.
                 let _ = menu.set_value(key, &fresh);
             }

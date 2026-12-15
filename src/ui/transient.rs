@@ -5,17 +5,21 @@
 //! type `A`. No CLI flag survives past a menu definition — the labels that
 //! look like flags are display text, as in Magit.
 //!
-//! This is the engine; each backend defines its menus over its own `A`.
+//! This is the engine, each backend defining its menus over its own `A`,
+//! and the open menu with its sheet.
 
+use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
-use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use unicode_width::UnicodeWidthStr;
 
 use crate::theme::Theme;
+use crate::ui::component::{Component, Handled};
 use crate::ui::keymap::KeyPress;
-use crate::ui::render::SheetGroup;
+use crate::ui::sheet::{self, Sheet, SheetGroup, command_line, key_hint, layout_groups};
 
 pub enum Item<S: 'static, A: 'static> {
     Switch {
@@ -459,6 +463,149 @@ fn variable_line(t: &Theme, key: Span<'static>, v: &VariableView) -> Line<'stati
     Line::from(spans)
 }
 
+/// The open menu, and which of the backend's menus it is (`K`).
+pub struct Transient<A: 'static, K> {
+    open: Option<(K, Box<dyn OpenMenu<A>>)>,
+}
+
+impl<A, K> Default for Transient<A, K> {
+    fn default() -> Self {
+        Self { open: None }
+    }
+}
+
+impl<A, K: Copy> Transient<A, K> {
+    /// Open `menu` in place of any menu open.
+    pub fn open(&mut self, kind: K, menu: Box<dyn OpenMenu<A>>) {
+        self.open = Some((kind, menu));
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub fn kind(&self) -> Option<K> {
+        self.open.as_ref().map(|(kind, _)| *kind)
+    }
+
+    pub fn menu(&self) -> Option<&dyn OpenMenu<A>> {
+        self.open.as_ref().map(|(_, menu)| &**menu)
+    }
+
+    pub fn menu_mut(&mut self) -> Option<&mut dyn OpenMenu<A>> {
+        self.open
+            .as_mut()
+            .map(|(_, menu)| &mut **menu as &mut dyn OpenMenu<A>)
+    }
+
+    /// Close the menu, handing it back.
+    pub fn take(&mut self) -> Option<Box<dyn OpenMenu<A>>> {
+        self.open.take().map(|(_, menu)| menu)
+    }
+
+    /// The open menu takes every key. Closing it is its own business; what
+    /// else it cannot settle (a prompt, an action) goes to the parent, and
+    /// an action leaves the menu open until the parent takes it.
+    pub fn handle_key(&mut self, key: &KeyPress) -> Handled<TransientResult<A>> {
+        let Some((_, menu)) = self.open.as_mut() else {
+            return Handled::Ignored;
+        };
+        match menu.on_key(key) {
+            TransientResult::Consumed => Handled::Consumed,
+            TransientResult::Cancel => {
+                self.open = None;
+                Handled::Consumed
+            }
+            asked => Handled::Emit(asked),
+        }
+    }
+}
+
+/// What a backend adds to an open menu's sheet.
+#[derive(Default)]
+pub struct MenuExtras {
+    /// Beside the title: what the menu acts on.
+    pub subject: Option<Line<'static>>,
+    /// A column of its own beside the menu's groups.
+    pub aside: Option<SheetGroup>,
+    /// The command the menu is assembling, for the sheet's last line.
+    pub preview: Option<String>,
+}
+
+/// A policy over which menu actions may run (the git guard).
+pub struct Gating<'a, A> {
+    /// Beside the menu's title: "guard strict".
+    pub badge: String,
+    /// The menu's first line: what a blocked action would break.
+    pub note: Line<'static>,
+    pub gate: &'a dyn Fn(&A) -> Gate,
+}
+
+/// A menu's sheet, built each frame with what only the backend knows: the
+/// policy gating its actions and what it adds.
+pub struct Shown<'a, A> {
+    pub menu: &'a dyn OpenMenu<A>,
+    /// `None` opens every action.
+    pub gating: Option<&'a Gating<'a, A>>,
+    pub extras: &'a MenuExtras,
+    /// The backend's colour.
+    pub rule: Color,
+}
+
+impl<A> Shown<'_, A> {
+    /// The menu's title (and what it acts on), the guard's badge and note,
+    /// its groups laid out across `width`, and the command it is assembling.
+    pub fn sheet(&self, t: &Theme, width: u16) -> Sheet {
+        let menu = self.menu;
+        let mut title = vec![Span::styled(
+            menu.title().to_string(),
+            Style::new().fg(t.menu_title).bold(),
+        )];
+        if let Some(subject) = &self.extras.subject {
+            title.push(Span::raw(" "));
+            title.extend(subject.spans.iter().cloned());
+        }
+        let mut aside = Vec::new();
+        let mut body = Vec::new();
+        let groups = match self.gating {
+            None => menu.render_groups(t, &|_| Gate::Open(None)),
+            Some(g) => {
+                aside.push(Span::styled("guard ", Style::new().dim()));
+                let level = g.badge.strip_prefix("guard ").unwrap_or(&g.badge);
+                aside.push(Span::styled(level.to_string(), Style::new().bold()));
+                aside.push(Span::styled(" · ", Style::new().dim()));
+                body.push(g.note.clone());
+                menu.render_groups(t, g.gate)
+            }
+        };
+        aside.extend(key_hint(t, "C-g", "quit"));
+        let mut groups = groups;
+        groups.extend(self.extras.aside.clone());
+        body.push(Line::default());
+        body.extend(layout_groups(&groups, width.saturating_sub(2) as usize));
+        if let Some(cmd) = &self.extras.preview {
+            body.push(Line::default());
+            body.push(command_line(t, cmd));
+        }
+        Sheet {
+            rule: self.rule,
+            title: Line::from(title),
+            aside: Line::from(aside),
+            body,
+            scroll: Some(menu.scroll()),
+        }
+    }
+}
+
+impl<A> Component for Shown<'_, A> {
+    type Msg = ();
+
+    /// The sheet at the bottom of `area`.
+    fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
+        sheet::draw(f, t, area, self.sheet(t, area.width));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,6 +650,20 @@ mod tests {
         let esc = KeyPress::new(KeyCode::Esc, KeyModifiers::NONE);
         assert_eq!(st.on_key(&esc), TransientResult::Consumed);
         assert_eq!(st.on_key(&key('a')), TransientResult::Invoke(false));
+    }
+
+    #[test]
+    fn an_action_leaves_the_menu_open_and_cancelling_closes_it() {
+        let mut open: Transient<bool, char> = Transient::default();
+        open.open('t', Box::new(TransientState::new(&MENU)));
+        assert!(matches!(
+            open.handle_key(&key('a')),
+            Handled::Emit(TransientResult::Invoke(false))
+        ));
+        assert_eq!(open.kind(), Some('t'));
+        let esc = KeyPress::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(matches!(open.handle_key(&esc), Handled::Consumed));
+        assert_eq!(open.kind(), None);
     }
 
     #[test]

@@ -170,8 +170,7 @@ impl App {
             RemoteAction::Configure => self.pick_remote("Configure remote", |app, remote| {
                 let choices = app.remote_choices(Some(remote));
                 let menu = TransientState::with_choices(&REMOTE_CONFIGURE, choices);
-                app.transient = Some(Box::new(menu));
-                app.menu = Some(Menu::Remote);
+                app.transient.open(Menu::Remote, Box::new(menu));
             }),
             RemoteAction::Prune => {
                 self.pick_remote("Prune stale branches of remote", |app, remote| {
@@ -332,7 +331,7 @@ mod tests {
         fake.set_list(List::Remotes, &["origin", "fork"]);
         keys(&mut app, "MC");
         answer(&mut app, "fork");
-        assert_eq!(app.transient.as_ref().unwrap().title(), "Configure remote");
+        assert_eq!(app.transient.menu().unwrap().title(), "Configure remote");
         keys(&mut app, "u");
         let input = &app.prompt.input().unwrap().state;
         assert_eq!(input.prompt, "Set remote.fork.url");

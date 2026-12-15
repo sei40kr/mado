@@ -31,7 +31,7 @@ impl App {
         if menu == Menu::Rebase {
             self.load_moves();
         }
-        self.transient = Some(menu::open(menu));
+        self.transient.open((), menu::open(menu));
     }
 
     /// Route a transient action to the module that owns its menu.

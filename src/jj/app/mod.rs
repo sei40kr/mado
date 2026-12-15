@@ -47,7 +47,7 @@ use crate::ui::pane::Pane;
 use crate::ui::prompt::Prompt;
 use crate::ui::search::{self, Search};
 use crate::ui::toast::Toast;
-use crate::ui::transient::OpenMenu;
+use crate::ui::transient::Transient;
 
 type Input = crate::ui::input::Input<App>;
 
@@ -206,7 +206,7 @@ pub struct App {
     /// Diff lines wider than the buffer go on in rows below (the `wrap`
     /// command toggles it); otherwise they are cut at the edge.
     pub wrap: bool,
-    pub transient: Option<Box<dyn OpenMenu<TransientAction>>>,
+    pub transient: Transient<TransientAction, ()>,
     pub prompt: Prompt<App, TransientAction>,
     pub confirm: Option<Confirm<PendingAction>>,
     pub help: Option<Help>,
@@ -258,7 +258,7 @@ impl App {
             theme,
             scrolloff,
             wrap: false,
-            transient: None,
+            transient: Transient::default(),
             prompt: Prompt::new(|t| t.pill_jj),
             confirm: None,
             help: None,
@@ -291,7 +291,7 @@ impl App {
         self.confirm.is_some()
             || self.prompt.is_open()
             || self.search.is_open()
-            || self.transient.is_some()
+            || self.transient.is_open()
             || self.help.is_some()
             || self.keys.is_pending()
     }

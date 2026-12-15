@@ -220,11 +220,8 @@ impl App {
     pub(in crate::git::app) fn configure_branch(&mut self) {
         self.pick_local_branch("Configure branch", |app, branch| {
             let choices = app.branch_vars(Some(branch));
-            app.transient = Some(Box::new(TransientState::with_choices(
-                &BRANCH_CONFIGURE,
-                choices,
-            )));
-            app.menu = Some(Menu::Branch);
+            let menu = TransientState::with_choices(&BRANCH_CONFIGURE, choices);
+            app.transient.open(Menu::Branch, Box::new(menu));
         });
     }
 
@@ -430,7 +427,7 @@ mod tests {
 
     fn menu_lines(app: &App) -> Vec<String> {
         let theme = crate::theme::Theme::default();
-        let menu = app.transient.as_ref().expect("a menu is open");
+        let menu = app.transient.menu().expect("a menu is open");
         let groups = menu.render_groups(&theme, &|_| crate::ui::transient::Gate::Open(None));
         groups
             .iter()
@@ -805,7 +802,7 @@ mod tests {
             ]
         );
         assert_eq!(app.process_log.len(), 3);
-        assert!(app.transient.is_some());
+        assert!(app.transient.is_open());
     }
 
     #[test]
@@ -849,7 +846,7 @@ mod tests {
             vec![Op::SetVariable(var("main", BranchVar::Upstream), None)]
         );
         // The menu stays open for the next edit.
-        assert!(app.transient.is_some());
+        assert!(app.transient.is_open());
     }
 
     #[test]
@@ -868,7 +865,7 @@ mod tests {
         fake.set_list(List::LocalBranches, &["main", "topic"]);
         keys(&mut app, "bC");
         answer(&mut app, "topic");
-        let menu = app.transient.as_ref().unwrap();
+        let menu = app.transient.menu().unwrap();
         assert_eq!(menu.title(), "Configure branch");
         assert_eq!(
             menu_lines(&app),

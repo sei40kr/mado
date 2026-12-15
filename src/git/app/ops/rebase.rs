@@ -776,7 +776,7 @@ mod tests {
         assert_eq!(app.message.as_deref(), Some("no rebase in progress"));
         // Nor does the menu offer them any longer.
         keys(&mut app, "r");
-        assert_eq!(app.transient.as_ref().unwrap().title(), "Rebase");
+        assert_eq!(app.transient.menu().unwrap().title(), "Rebase");
         assert!(app.confirm.is_none() && fake.calls().is_empty());
     }
 }

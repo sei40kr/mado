@@ -3,7 +3,8 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use crate::ui::render::{self, MenuExtras, Pill, Screen};
+use crate::ui::render::{self, Pill, Screen};
+use crate::ui::transient::{MenuExtras, Shown};
 
 use super::menu::TransientAction;
 use super::{App, BufferKind, guard};
@@ -21,9 +22,17 @@ impl App {
         let colocated = self.colocated.as_ref();
         let gate = move |a: &TransientAction| guard::gate(colocated, conflicted, a);
         let hints = self.hints_at_point();
+        let gating = guard::gating(colocated, &gate);
         let extras = MenuExtras {
             preview: self.menu_preview(),
             ..MenuExtras::default()
+        };
+        let rule = self.theme.pill_git;
+        let shown = |menu| Shown {
+            menu,
+            gating: gating.as_ref(),
+            extras: &extras,
+            rule,
         };
         let search_line = self
             .search
@@ -39,7 +48,7 @@ impl App {
                 wrap: self.wrap,
                 pill: Pill {
                     backend: "GIT",
-                    color: self.theme.pill_git,
+                    color: rule,
                     buffer: &buffer,
                 },
                 pane,
@@ -47,10 +56,8 @@ impl App {
                 search_line,
                 which_key: self.keys.at(kind).which_key(&self.theme),
                 input: self.prompt.input().map(|i| &i.state),
-                transient: self.transient.as_deref(),
-                behind: self.prompt.behind().or(self.transient.as_deref()),
-                gating: guard::gating(colocated, &gate),
-                extras,
+                transient: self.transient.menu().map(shown),
+                behind: self.prompt.behind().or(self.transient.menu()).map(shown),
                 hints,
                 confirm: self.confirm.as_mut(),
                 busy: self.busy.as_deref(),

@@ -267,6 +267,6 @@ mod tests {
                 Some("true".into())
             )]
         );
-        assert_eq!(app.transient.as_ref().unwrap().title(), "Pull");
+        assert_eq!(app.transient.menu().unwrap().title(), "Pull");
     }
 }

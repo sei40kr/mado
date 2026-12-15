@@ -15,8 +15,8 @@ use crate::jj::op::{CommitId, EmptiedCommits, Rebase, RebaseKind, Revset};
 use crate::jj::types::{LogRow, RevEntry};
 use crate::theme::Theme;
 use crate::ui::input::Candidate;
-use crate::ui::render::MenuExtras;
 use crate::ui::sheet::SheetGroup;
+use crate::ui::transient::MenuExtras;
 
 use super::super::section::SectionValue;
 use super::super::{App, BufferKind, Event, Input};
@@ -217,7 +217,7 @@ impl App {
     pub(in crate::jj::app) fn rebase_extras(&self) -> Option<MenuExtras> {
         let emptied = self
             .transient
-            .as_ref()?
+            .menu()?
             .actions()
             .iter()
             .find_map(|a| match a {

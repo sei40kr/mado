@@ -11,6 +11,7 @@ use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::types::DiffArea;
 use crate::ui::command::{FoldCmd, Shared};
 use crate::ui::render::{self, Pill, Screen};
+use crate::ui::transient::Shown;
 
 use super::{App, BufferKind};
 
@@ -129,6 +130,13 @@ impl App {
         let buffer = kind.mode_name();
         let hints = self.hints();
         let extras = self.rebase_extras().unwrap_or_default();
+        let rule = self.theme.pill_jj;
+        let shown = |menu| Shown {
+            menu,
+            gating: None,
+            extras: &extras,
+            rule,
+        };
         let search_line = self
             .search
             .over(self.buffers.last_mut().map(|b| &mut b.pane))
@@ -143,7 +151,7 @@ impl App {
                 wrap: self.wrap,
                 pill: Pill {
                     backend: "JJ",
-                    color: self.theme.pill_jj,
+                    color: rule,
                     buffer: &buffer,
                 },
                 pane,
@@ -151,10 +159,8 @@ impl App {
                 search_line,
                 which_key: self.keys.at(kind).which_key(&self.theme),
                 input: self.prompt.input().map(|i| &i.state),
-                transient: self.transient.as_deref(),
-                behind: self.prompt.behind().or(self.transient.as_deref()),
-                gating: None,
-                extras,
+                transient: self.transient.menu().map(shown),
+                behind: self.prompt.behind().or(self.transient.menu()).map(shown),
                 hints,
                 confirm: self.confirm.as_mut(),
                 busy: self.busy.as_deref(),
