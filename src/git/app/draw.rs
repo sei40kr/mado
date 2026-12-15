@@ -6,7 +6,6 @@ use ratatui::layout::Rect;
 use crate::ui::render::{self, Pill, Screen};
 use crate::ui::transient::{MenuExtras, Shown};
 
-use super::menu::TransientAction;
 use super::{App, BufferKind, guard};
 
 impl App {
@@ -18,26 +17,28 @@ impl App {
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
         let kind = self.buffers.last().map_or(BufferKind::Status, |b| b.kind);
         let buffer = kind.mode_name();
-        let conflicted = self.conflicted();
-        let colocated = self.colocated.as_ref();
-        let gate = move |a: &TransientAction| guard::gate(colocated, conflicted, a);
         let hints = self.hints_at_point();
-        let gating = guard::gating(colocated, &gate);
         let extras = MenuExtras {
             preview: self.menu_preview(),
             ..MenuExtras::default()
         };
+        let gating = guard::gating(self.colocated.as_ref(), self.conflicted());
         let rule = self.theme.pill_git;
-        let shown = |menu| Shown {
-            menu,
-            gating: gating.as_ref(),
-            extras: &extras,
-            rule,
-        };
         let search_line = self
             .search
             .over(self.buffers.last_mut().map(|b| &mut b.pane))
             .sheet(&self.theme);
+        let (input, behind) = self.prompt.parts().unzip();
+        let transient = match behind {
+            Some(behind) if behind.is_open() => behind,
+            _ => &mut self.transient,
+        };
+        let menu = transient.is_open().then(|| Shown {
+            transient,
+            gating,
+            extras,
+            rule,
+        });
         let pane = self.buffers.last_mut().map(|b| &mut b.pane);
         render::draw(
             f,
@@ -55,9 +56,8 @@ impl App {
                 search: self.search.query(),
                 search_line,
                 which_key: self.keys.at(kind).which_key(&self.theme),
-                input: self.prompt.input().map(|i| &i.state),
-                transient: self.transient.menu().map(shown),
-                behind: self.prompt.behind().or(self.transient.menu()).map(shown),
+                input: input.map(|i| &i.state),
+                menu,
                 hints,
                 confirm: self.confirm.as_mut(),
                 busy: self.busy.as_deref(),

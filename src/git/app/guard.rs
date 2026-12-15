@@ -114,7 +114,7 @@ fn note(action: &A) -> Option<&'static str> {
 }
 
 /// The gate a menu shows beside `action`.
-pub(super) fn gate(colocated: Option<&Colocated>, conflicted: bool, action: &A) -> Gate {
+fn gate(colocated: Option<&Colocated>, conflicted: bool, action: &A) -> Gate {
     let verdict = colocated.map_or(Verdict::Run, |c| {
         c.policy.verdict(effect(action), conflicted)
     });
@@ -125,17 +125,15 @@ pub(super) fn gate(colocated: Option<&Colocated>, conflicted: bool, action: &A) 
     }
 }
 
-/// What the open menu shows about the guard, in a colocated repository.
-pub(super) fn gating<'a>(
-    colocated: Option<&Colocated>,
-    gate: &'a dyn Fn(&A) -> Gate,
-) -> Option<Gating<'a, A>> {
+/// What the open menu shows about the guard, in a colocated repository,
+/// whose jj changes are `conflicted` or not.
+pub(super) fn gating(colocated: Option<&Colocated>, conflicted: bool) -> Option<Gating<'_, A>> {
     let c = colocated?;
     Some(Gating {
         badge: format!("guard {}", c.policy.level.name()),
         note: Line::from("✗ moves HEAD or edits refs jj owns · → does it instead, in jj (g t)")
             .dim(),
-        gate,
+        gate: Box::new(move |action| gate(colocated, conflicted, action)),
     })
 }
 

@@ -35,9 +35,9 @@ pub struct Pill<'a> {
 }
 
 /// Everything one frame shows, borrowed from the backend's state. `V` is the
-/// backend's section value, `A` its transient action, `P` what its confirm
-/// runs.
-pub struct Screen<'a, V, A, P> {
+/// backend's section value, `A` and `K` its transient action and menu kind,
+/// `P` what its confirm runs.
+pub struct Screen<'a, V, A: 'static, K, P> {
     pub theme: &'a Theme,
     pub scrolloff: usize,
     /// Diff lines wider than the buffer go on in rows below; otherwise
@@ -53,9 +53,9 @@ pub struct Screen<'a, V, A, P> {
     /// Keys typed so far of a multi-key sequence and what may follow.
     pub which_key: WhichKey<'a>,
     pub input: Option<&'a InputState>,
-    pub transient: Option<Shown<'a, A>>,
-    /// The menu an open prompt came from, kept dimmed above it.
-    pub behind: Option<Shown<'a, A>>,
+    /// The open menu, or the menu an open prompt came from, which it keeps
+    /// dimmed above it.
+    pub menu: Option<Shown<'a, A, K>>,
     /// Keys and what they would do at point, for the bottom bar.
     pub hints: Vec<(String, String)>,
     pub confirm: Option<&'a mut Confirm<P>>,
@@ -65,7 +65,7 @@ pub struct Screen<'a, V, A, P> {
 }
 
 /// Draw `s` into `area`, the screen below the top bar.
-pub fn draw<V, A, P>(f: &mut Frame, area: Rect, mut s: Screen<V, A, P>) {
+pub fn draw<V, A, K, P>(f: &mut Frame, area: Rect, mut s: Screen<V, A, K, P>) {
     if area.height < 2 {
         return;
     }
@@ -108,29 +108,34 @@ pub fn draw<V, A, P>(f: &mut Frame, area: Rect, mut s: Screen<V, A, P>) {
 
 /// The sheets the screen shows over the buffer, bottom first, each with
 /// whether it is dimmed, and whether the buffer is.
-fn overlay<V, A, P>(s: &mut Screen<V, A, P>, main: Rect) -> (Vec<(Sheet, bool)>, bool) {
+fn overlay<V, A, K, P>(s: &mut Screen<V, A, K, P>, main: Rect) -> (Vec<(Sheet, bool)>, bool) {
     let t = s.theme;
     if let Some(line) = &s.search_line {
         return (vec![(line.clone(), false)], false);
     }
+    let menu = s.menu.as_ref().and_then(|m| m.sheet(t, main.width));
     if let Some(input) = s.input {
-        let menu = s.behind.as_ref().map(|m| m.menu.title());
-        let sheet = sheet::input_sheet(t, input, menu, s.pill.color, main.width, main.height);
+        let title = s
+            .menu
+            .as_ref()
+            .and_then(|m| m.transient.menu())
+            .map(|m| m.title());
+        let sheet = sheet::input_sheet(t, input, title, s.pill.color, main.width, main.height);
         let mut sheets = vec![(sheet, false)];
         if input.mode == InputMode::Plain
-            && let Some(menu) = &s.behind
+            && let Some(menu) = menu
         {
             // Context only: keys go to the input, so it shows its top.
             let above = Sheet {
                 scroll: None,
-                ..menu.sheet(t, main.width)
+                ..menu
             };
             sheets.push((above, true));
         }
         return (sheets, true);
     }
-    if let Some(menu) = &s.transient {
-        return (vec![(menu.sheet(t, main.width), false)], true);
+    if let Some(menu) = menu {
+        return (vec![(menu, false)], true);
     }
     let which_key = s.which_key.sheet(t, main.width).into_iter();
     (which_key.map(|sheet| (sheet, false)).collect(), false)
@@ -150,7 +155,7 @@ fn in_section_at_point<V>(pane: &Pane<V>, i: usize) -> bool {
     line.path.starts_with(&cur.path) && !line.is_spacer()
 }
 
-fn draw_pane<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) {
+fn draw_pane<V, A, K, P>(f: &mut Frame, s: &mut Screen<V, A, K, P>, area: Rect) {
     let t = s.theme;
     let cursor_bg = Style::new().bg(t.cursor_bg);
     let match_style = Style::new().bg(t.search_match_bg).fg(t.search_match_fg);
@@ -501,7 +506,7 @@ fn highlight(line: &Line<'static>, hl: Style, width: u16) -> Line<'static> {
     Line::from(spans)
 }
 
-fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) {
+fn draw_status_bar<V, A, K, P>(f: &mut Frame, s: &mut Screen<V, A, K, P>, area: Rect) {
     let t = s.theme;
     let base = Style::new().bg(t.bar_bg).fg(t.bar_fg);
 
@@ -518,7 +523,8 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
                 .map(|(k, w)| (k.to_string(), w.to_string()))
                 .collect()
         };
-        let hints = match (s.input, &s.transient) {
+        let menu = s.menu.as_ref().is_some_and(|m| m.transient.is_open());
+        let hints = match (s.input, menu) {
             _ if s.confirm.is_some() => s.confirm.iter().flat_map(|c| c.keys()).collect(),
             _ if s.search_line.is_some() => {
                 fixed(&[("RET", "confirm, then n/N"), ("ESC", "back to origin")])
@@ -530,7 +536,7 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
                 ("ESC", "back"),
             ]),
             (Some(_), _) => fixed(&[("C-u", "clear"), ("ESC", "cancel"), ("RET", "submit")]),
-            (None, Some(_)) => fixed(&[("C-g", "quit")]),
+            (None, true) => fixed(&[("C-g", "quit")]),
             _ if s.help.is_some() => fixed(&[("q", "close")]),
             _ => std::mem::take(&mut s.hints),
         };
@@ -607,7 +613,7 @@ fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) 
 }
 
 /// The mode the bottom bar's pill names after the backend.
-fn mode<V, A, P>(s: &Screen<V, A, P>) -> String {
+fn mode<V, A, K, P>(s: &Screen<V, A, K, P>) -> String {
     if s.confirm.is_some() {
         "CONFIRM".into()
     } else if s.search_line.is_some() {
@@ -619,8 +625,8 @@ fn mode<V, A, P>(s: &Screen<V, A, P>) -> String {
         }
     } else if s.help.is_some() {
         "HELP".into()
-    } else if let Some(transient) = &s.transient {
-        transient.menu.title().to_uppercase()
+    } else if let Some(menu) = s.menu.as_ref().and_then(|m| m.transient.menu()) {
+        menu.title().to_uppercase()
     } else {
         s.pill.buffer.to_string()
     }
@@ -654,7 +660,9 @@ mod tests {
         use crate::ui::render::{Pill, Screen, draw};
         use crate::ui::search::Search;
         use crate::ui::section::Section;
-        use crate::ui::transient::{Group, Item, MenuDef, MenuExtras, Shown, TransientState};
+        use crate::ui::transient::{
+            Group, Item, MenuDef, MenuExtras, Shown, Transient, TransientState,
+        };
 
         static BRANCH: MenuDef<(), ()> = MenuDef {
             title: "Branch",
@@ -701,7 +709,7 @@ mod tests {
             Pane::new(root)
         }
 
-        fn render(width: u16, height: u16, s: Screen<'_, (), (), ()>) -> TestBackend {
+        fn render(width: u16, height: u16, s: Screen<'_, (), (), (), ()>) -> TestBackend {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let mut s = Some(s);
             terminal
@@ -738,7 +746,7 @@ mod tests {
             assert_eq!(cell(39, 2).bg, t.band_bg);
         }
 
-        fn screen<'a>(t: &'a Theme, pane: Option<&'a mut Pane<()>>) -> Screen<'a, (), (), ()> {
+        fn screen<'a>(t: &'a Theme, pane: Option<&'a mut Pane<()>>) -> Screen<'a, (), (), (), ()> {
             Screen {
                 theme: t,
                 scrolloff: 0,
@@ -757,8 +765,7 @@ mod tests {
                     rule: t.pill_git,
                 },
                 input: None,
-                transient: None,
-                behind: None,
+                menu: None,
                 hints: vec![("s".into(), "stage".into()), ("?".into(), "help".into())],
                 confirm: None,
                 busy: None,
@@ -855,7 +862,8 @@ mod tests {
 
         #[test]
         fn a_prompt_keeps_its_menu_dimmed_above_it() {
-            let menu = TransientState::new(&BRANCH);
+            let mut menu = Transient::default();
+            menu.open((), Box::new(TransientState::new(&BRANCH)));
             let input: Input<()> = Input::plain("Name", |_, _| ())
                 .crumbs(["Branch", "new branch", "from main", "name"])
                 .placeholder("feat/new-thing")
@@ -869,10 +877,10 @@ mod tests {
                 20,
                 Screen {
                     input: Some(&input.state),
-                    behind: Some(Shown {
-                        menu: &menu,
+                    menu: Some(Shown {
+                        transient: &mut menu,
                         gating: None,
-                        extras: &MenuExtras::default(),
+                        extras: MenuExtras::default(),
                         rule: t.pill_git,
                     }),
                     ..screen(&t, Some(&mut p))

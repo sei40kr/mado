@@ -131,16 +131,21 @@ impl App {
         let hints = self.hints();
         let extras = self.rebase_extras().unwrap_or_default();
         let rule = self.theme.pill_jj;
-        let shown = |menu| Shown {
-            menu,
-            gating: None,
-            extras: &extras,
-            rule,
-        };
         let search_line = self
             .search
             .over(self.buffers.last_mut().map(|b| &mut b.pane))
             .sheet(&self.theme);
+        let (input, behind) = self.prompt.parts().unzip();
+        let transient = match behind {
+            Some(behind) if behind.is_open() => behind,
+            _ => &mut self.transient,
+        };
+        let menu = transient.is_open().then(|| Shown {
+            transient,
+            gating: None,
+            extras,
+            rule,
+        });
         let pane = self.buffers.last_mut().map(|b| &mut b.pane);
         render::draw(
             f,
@@ -158,9 +163,8 @@ impl App {
                 search: self.search.query(),
                 search_line,
                 which_key: self.keys.at(kind).which_key(&self.theme),
-                input: self.prompt.input().map(|i| &i.state),
-                transient: self.transient.menu().map(shown),
-                behind: self.prompt.behind().or(self.transient.menu()).map(shown),
+                input: input.map(|i| &i.state),
+                menu,
                 hints,
                 confirm: self.confirm.as_mut(),
                 busy: self.busy.as_deref(),

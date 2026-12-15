@@ -475,6 +475,12 @@ impl<A, K> Default for Transient<A, K> {
 }
 
 impl<A, K: Copy> Transient<A, K> {
+    pub fn kind(&self) -> Option<K> {
+        self.open.as_ref().map(|(kind, _)| *kind)
+    }
+}
+
+impl<A, K> Transient<A, K> {
     /// Open `menu` in place of any menu open.
     pub fn open(&mut self, kind: K, menu: Box<dyn OpenMenu<A>>) {
         self.open = Some((kind, menu));
@@ -482,10 +488,6 @@ impl<A, K: Copy> Transient<A, K> {
 
     pub fn is_open(&self) -> bool {
         self.open.is_some()
-    }
-
-    pub fn kind(&self) -> Option<K> {
-        self.open.as_ref().map(|(kind, _)| *kind)
     }
 
     pub fn menu(&self) -> Option<&dyn OpenMenu<A>> {
@@ -496,28 +498,6 @@ impl<A, K: Copy> Transient<A, K> {
         self.open
             .as_mut()
             .map(|(_, menu)| &mut **menu as &mut dyn OpenMenu<A>)
-    }
-
-    /// Close the menu, handing it back.
-    pub fn take(&mut self) -> Option<Box<dyn OpenMenu<A>>> {
-        self.open.take().map(|(_, menu)| menu)
-    }
-
-    /// The open menu takes every key. Closing it is its own business; what
-    /// else it cannot settle (a prompt, an action) goes to the parent, and
-    /// an action leaves the menu open until the parent takes it.
-    pub fn handle_key(&mut self, key: &KeyPress) -> Handled<TransientResult<A>> {
-        let Some((_, menu)) = self.open.as_mut() else {
-            return Handled::Ignored;
-        };
-        match menu.on_key(key) {
-            TransientResult::Consumed => Handled::Consumed,
-            TransientResult::Cancel => {
-                self.open = None;
-                Handled::Consumed
-            }
-            asked => Handled::Emit(asked),
-        }
     }
 }
 
@@ -538,25 +518,26 @@ pub struct Gating<'a, A> {
     pub badge: String,
     /// The menu's first line: what a blocked action would break.
     pub note: Line<'static>,
-    pub gate: &'a dyn Fn(&A) -> Gate,
+    pub gate: Box<dyn Fn(&A) -> Gate + 'a>,
 }
 
-/// A menu's sheet, built each frame with what only the backend knows: the
-/// policy gating its actions and what it adds.
-pub struct Shown<'a, A> {
-    pub menu: &'a dyn OpenMenu<A>,
+/// A `Transient` with what only the backend knows: the policy gating its
+/// actions and what it adds to the sheet.
+pub struct Shown<'a, A: 'static, K> {
+    pub transient: &'a mut Transient<A, K>,
     /// `None` opens every action.
-    pub gating: Option<&'a Gating<'a, A>>,
-    pub extras: &'a MenuExtras,
+    pub gating: Option<Gating<'a, A>>,
+    pub extras: MenuExtras,
     /// The backend's colour.
     pub rule: Color,
 }
 
-impl<A> Shown<'_, A> {
+impl<A, K> Shown<'_, A, K> {
     /// The menu's title (and what it acts on), the guard's badge and note,
-    /// its groups laid out across `width`, and the command it is assembling.
-    pub fn sheet(&self, t: &Theme, width: u16) -> Sheet {
-        let menu = self.menu;
+    /// its groups laid out across `width`, and the command it is assembling;
+    /// `None` while no menu is open.
+    pub fn sheet(&self, t: &Theme, width: u16) -> Option<Sheet> {
+        let (_, menu) = self.transient.open.as_ref()?;
         let mut title = vec![Span::styled(
             menu.title().to_string(),
             Style::new().fg(t.menu_title).bold(),
@@ -567,7 +548,7 @@ impl<A> Shown<'_, A> {
         }
         let mut aside = Vec::new();
         let mut body = Vec::new();
-        let groups = match self.gating {
+        let groups = match &self.gating {
             None => menu.render_groups(t, &|_| Gate::Open(None)),
             Some(g) => {
                 aside.push(Span::styled("guard ", Style::new().dim()));
@@ -575,7 +556,7 @@ impl<A> Shown<'_, A> {
                 aside.push(Span::styled(level.to_string(), Style::new().bold()));
                 aside.push(Span::styled(" · ", Style::new().dim()));
                 body.push(g.note.clone());
-                menu.render_groups(t, g.gate)
+                menu.render_groups(t, &*g.gate)
             }
         };
         aside.extend(key_hint(t, "C-g", "quit"));
@@ -587,22 +568,41 @@ impl<A> Shown<'_, A> {
             body.push(Line::default());
             body.push(command_line(t, cmd));
         }
-        Sheet {
+        Some(Sheet {
             rule: self.rule,
             title: Line::from(title),
             aside: Line::from(aside),
             body,
             scroll: Some(menu.scroll()),
-        }
+        })
     }
 }
 
-impl<A> Component for Shown<'_, A> {
-    type Msg = ();
+impl<A, K> Component for Shown<'_, A, K> {
+    type Msg = TransientResult<A>;
+
+    /// The open menu takes every key. Closing it is its own business; what
+    /// else it cannot settle (a prompt, an action) goes to the parent, and
+    /// an action leaves the menu open until the parent takes it.
+    fn handle_key(&mut self, key: &KeyPress) -> Handled<TransientResult<A>> {
+        let Some((_, menu)) = self.transient.open.as_mut() else {
+            return Handled::Ignored;
+        };
+        match menu.on_key(key) {
+            TransientResult::Consumed => Handled::Consumed,
+            TransientResult::Cancel => {
+                self.transient.open = None;
+                Handled::Consumed
+            }
+            asked => Handled::Emit(asked),
+        }
+    }
 
     /// The sheet at the bottom of `area`.
     fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
-        sheet::draw(f, t, area, self.sheet(t, area.width));
+        if let Some(sheet) = self.sheet(t, area.width) {
+            sheet::draw(f, t, area, sheet);
+        }
     }
 }
 
@@ -656,14 +656,20 @@ mod tests {
     fn an_action_leaves_the_menu_open_and_cancelling_closes_it() {
         let mut open: Transient<bool, char> = Transient::default();
         open.open('t', Box::new(TransientState::new(&MENU)));
+        let mut shown = Shown {
+            transient: &mut open,
+            gating: None,
+            extras: MenuExtras::default(),
+            rule: Color::Reset,
+        };
         assert!(matches!(
-            open.handle_key(&key('a')),
+            shown.handle_key(&key('a')),
             Handled::Emit(TransientResult::Invoke(false))
         ));
-        assert_eq!(open.kind(), Some('t'));
+        assert_eq!(shown.transient.kind(), Some('t'));
         let esc = KeyPress::new(KeyCode::Esc, KeyModifiers::NONE);
-        assert!(matches!(open.handle_key(&esc), Handled::Consumed));
-        assert_eq!(open.kind(), None);
+        assert!(matches!(shown.handle_key(&esc), Handled::Consumed));
+        assert_eq!(shown.transient.kind(), None);
     }
 
     #[test]

@@ -207,7 +207,7 @@ pub struct App {
     /// command toggles it); otherwise they are cut at the edge.
     pub wrap: bool,
     pub transient: Transient<TransientAction, ()>,
-    pub prompt: Prompt<App, TransientAction>,
+    pub prompt: Prompt<App, TransientAction, ()>,
     pub confirm: Option<Confirm<PendingAction>>,
     pub help: Option<Help>,
     pub message: Option<String>,

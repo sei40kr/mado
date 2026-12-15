@@ -10,6 +10,7 @@ use crate::ui::confirm::Answer;
 use crate::ui::key_seq::Typed;
 use crate::ui::keymap::{KeyPress, normalize};
 use crate::ui::prompt::Asked;
+use crate::ui::transient::Shown;
 
 use super::{App, BufferKind, Input, PendingAction};
 
@@ -60,14 +61,21 @@ impl App {
     /// The open menu takes every key and hands on what it cannot settle:
     /// a value to ask for, an action to run.
     fn on_transient_key(&mut self, kp: &KeyPress) {
-        let Handled::Emit(asked) = self.transient.handle_key(kp) else {
+        let handled = Shown {
+            extras: self.rebase_extras().unwrap_or_default(),
+            gating: None,
+            transient: &mut self.transient,
+            rule: self.theme.pill_jj,
+        }
+        .handle_key(kp);
+        let Handled::Emit(asked) = handled else {
             return;
         };
         match asked {
             TransientResult::Unbound => self.message = Some("key not bound in this menu".into()),
             TransientResult::Prompt { key, desc, picker } => self.ask_value(key, desc, picker),
             TransientResult::Invoke(action) => {
-                let menu = self.transient.take();
+                let menu = std::mem::take(&mut self.transient);
                 self.invoke_transient(action);
                 self.prompt.carry(menu);
             }

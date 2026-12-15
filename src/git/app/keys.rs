@@ -9,8 +9,9 @@ use crate::ui::confirm::Answer;
 use crate::ui::key_seq::Typed;
 use crate::ui::keymap::{KeyPress, normalize};
 use crate::ui::prompt::Asked;
+use crate::ui::transient::{MenuExtras, Shown};
 
-use super::{App, Input, PendingAction};
+use super::{App, Input, PendingAction, guard};
 
 impl App {
     pub fn on_key(&mut self, ev: KeyEvent) {
@@ -55,7 +56,17 @@ impl App {
     /// The open menu takes every key and hands on what it cannot settle:
     /// a value to ask for, an action to run.
     fn on_transient_key(&mut self, kp: &KeyPress) {
-        let Handled::Emit(asked) = self.transient.handle_key(kp) else {
+        let handled = Shown {
+            extras: MenuExtras {
+                preview: self.menu_preview(),
+                ..MenuExtras::default()
+            },
+            gating: guard::gating(self.colocated.as_ref(), self.conflicted()),
+            transient: &mut self.transient,
+            rule: self.theme.pill_git,
+        }
+        .handle_key(kp);
+        let Handled::Emit(asked) = handled else {
             return;
         };
         match asked {
@@ -70,7 +81,7 @@ impl App {
             // A blocked action leaves the menu open.
             TransientResult::Invoke(action) => {
                 if self.permit_action(&action) {
-                    let menu = self.transient.take();
+                    let menu = std::mem::take(&mut self.transient);
                     self.invoke_transient(action);
                     self.prompt.carry(menu);
                 }
