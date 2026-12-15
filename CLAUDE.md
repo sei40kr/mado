@@ -20,7 +20,7 @@ nix flake check                            # package, clippy, tests, pre-commit 
 
 ## Where the code comes from
 
-- rujutsu is the base. Take its architecture as is: the Elm-style event loop, section trees, the keymap trie, typed `MenuDef<S>` transients, and the port/adapter split with a fake for tests. Its jj port comes over whole.
+- rujutsu is the base. Take its architecture as is: the event loop, section trees, the keymap trie, typed `MenuDef<S>` transients, and the port/adapter split with a fake for tests. Its jj port comes over whole. The screen is built from components instead (ADR 0003).
 - rugit's git operations are ported into the same shape: a git port, a CLI adapter, a fake. Where rugit's copy of a shared module (section, pane, keymap) diverged from rujutsu's, compare the two and keep the fix.
 - One crate. Only the UI kernel is shared; each backend owns its port, commands, buffers and ops (ADR 0001). The UI kernel never imports a backend.
 
@@ -54,4 +54,5 @@ Not in it, by decision: persisted state (no last-used backend per repository, no
 - Command lines exist only in the CLI adapters; the rest of the code speaks the ports' types.
 - Reads never write: git reads pass `--no-optional-locks`, jj reads pass `--ignore-working-copy` (except the snapshotting working-copy read). A read that writes re-triggers the file watcher.
 - `App::update` and `App::dispatch` are routers: every arm is a one-line delegation.
+- Every part of the screen is a `Component` that owns the state it shows (ADR 0003). An `App` holds its buffers, the repository's state and its components; overlay state does not go on an `App`.
 - Trees are rebuilt, never mutated, and swapped in through `Pane::replace_tree`, which keeps folds and point.
