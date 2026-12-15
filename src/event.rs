@@ -1,52 +1,13 @@
-//! Event sources feeding the main loop: terminal input and the `.jj`
-//! directory watcher. Both forward into one `AppEvent` channel.
+//! The repository watchers: they tell the main loop, through its
+//! `AppEvent` channel, that something outside mado changed the repository.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer, notify::RecursiveMode};
-use ratatui::crossterm::event::{self, Event};
 
 use crate::app::AppEvent;
-
-/// Spawn the terminal input reader. While `paused` is set (an external
-/// $EDITOR owns the terminal) the thread must not touch stdin at all.
-pub fn spawn_input_thread(tx: Sender<AppEvent>, paused: Arc<AtomicBool>) {
-    thread::spawn(move || {
-        loop {
-            if paused.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(50));
-                continue;
-            }
-            // Poll with a timeout so a pause request takes effect promptly.
-            match event::poll(Duration::from_millis(100)) {
-                Ok(true) => {
-                    if paused.load(Ordering::SeqCst) {
-                        continue;
-                    }
-                    let ev = match event::read() {
-                        Ok(ev) => ev,
-                        Err(_) => return,
-                    };
-                    let msg = match ev {
-                        Event::Key(k) => AppEvent::Key(k),
-                        Event::Resize(_, _) => AppEvent::Resize,
-                        _ => continue,
-                    };
-                    if tx.send(msg).is_err() {
-                        return;
-                    }
-                }
-                Ok(false) => {}
-                Err(_) => return,
-            }
-        }
-    });
-}
 
 /// Watch the repo's operation store so external `jj` invocations refresh the
 /// status buffer. Every mutation writes a new head under
