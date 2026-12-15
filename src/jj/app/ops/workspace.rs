@@ -1,8 +1,9 @@
 use crate::jj::app::menu::TransientAction;
 use crate::jj::app::section::SectionValue;
 use crate::jj::op::{WorkspaceName, WorkspaceOp};
+use crate::ui::confirm::Confirm;
 
-use super::super::{App, Confirm, Input, PendingAction};
+use super::super::{App, Input, PendingAction};
 
 impl App {
     fn workspace_bg(&mut self, desc: String, op: WorkspaceOp) {

@@ -3,6 +3,7 @@
 
 pub mod command;
 pub mod component;
+pub mod confirm;
 pub mod diff;
 pub mod graph;
 pub mod graph_image;

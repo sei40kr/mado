@@ -4,8 +4,9 @@
 
 use crate::jj::app::menu::TransientAction;
 use crate::jj::op::{BookmarkName, BookmarkOp, BookmarkRef, RemoteBookmark};
+use crate::ui::confirm::Confirm;
 
-use super::super::{App, Confirm, Input, PendingAction};
+use super::super::{App, Input, PendingAction};
 
 impl App {
     /// Local bookmark names, for pickers.

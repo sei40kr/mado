@@ -9,11 +9,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
+use ratatui::widgets::Paragraph;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::Theme;
 use crate::ui::component::Component;
+use crate::ui::confirm::Confirm;
 use crate::ui::graph_image::PLACEHOLDER;
 use crate::ui::help::Help;
 use crate::ui::input::{InputMode, InputState};
@@ -39,8 +40,9 @@ pub struct Pill<'a> {
 }
 
 /// Everything one frame shows, borrowed from the backend's state. `V` is the
-/// backend's section value, `A` its transient action.
-pub struct Screen<'a, V, A> {
+/// backend's section value, `A` its transient action, `P` what its confirm
+/// runs.
+pub struct Screen<'a, V, A, P> {
     pub theme: &'a Theme,
     pub scrolloff: usize,
     /// Diff lines wider than the buffer go on in rows below; otherwise
@@ -65,31 +67,10 @@ pub struct Screen<'a, V, A> {
     pub extras: MenuExtras,
     /// Keys and what they would do at point, for the bottom bar.
     pub hints: Vec<(String, String)>,
-    /// A destructive action's question, drawn as a dialog.
-    pub confirm: Option<Dialog<'a>>,
+    pub confirm: Option<&'a mut Confirm<P>>,
     pub busy: Option<&'a str>,
     pub message: Option<&'a str>,
     pub help: Option<&'a mut Help>,
-}
-
-/// A destructive action's question: a dialog in the middle of the screen
-/// that names what will be lost. `y` or RET answers yes, any other key no.
-pub struct Dialog<'a> {
-    /// "Discard changes to src/main.rs?": the action's verb first.
-    pub title: &'a str,
-    /// What will be lost, a line each.
-    pub lost: &'a [String],
-}
-
-impl Dialog<'_> {
-    /// The keys that answer, and what each does.
-    fn keys(&self) -> [(String, String); 2] {
-        let verb = self.title.split_whitespace().next().unwrap_or("yes");
-        [
-            ("y RET".into(), verb.to_lowercase()),
-            ("any other key".into(), "cancel".into()),
-        ]
-    }
 }
 
 /// What a backend adds to an open menu's sheet.
@@ -113,7 +94,7 @@ pub struct Gating<'a, A> {
 }
 
 /// Draw `s` into `area`, the screen below the top bar.
-pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
+pub fn draw<V, A, P>(f: &mut Frame, area: Rect, mut s: Screen<V, A, P>) {
     if area.height < 2 {
         return;
     }
@@ -146,70 +127,17 @@ pub fn draw<V, A>(f: &mut Frame, area: Rect, mut s: Screen<V, A>) {
         }
         region.height = used.y - region.y;
     }
-    if let Some(dialog) = &s.confirm {
-        draw_dialog(f, t, dialog, main);
+    if let Some(confirm) = s.confirm.as_deref_mut() {
+        confirm.draw(f, main, t);
     }
     if let Some(help) = s.help {
         help.draw(f, area, t);
     }
 }
 
-/// Lines of what will be lost the dialog lists; past them it counts the
-/// rest.
-const LOST_SHOWN: usize = 8;
-
-/// The confirm dialog in the middle of `area`, which it dims: the question,
-/// what will be lost, and the keys that answer.
-fn draw_dialog(f: &mut Frame, t: &Theme, d: &Dialog, area: Rect) {
-    f.buffer_mut()
-        .set_style(area, Style::new().add_modifier(Modifier::DIM));
-    let mut lines = vec![
-        Line::from(Span::styled(
-            d.title.to_string(),
-            Style::new().fg(t.error).bold(),
-        )),
-        Line::default(),
-    ];
-    let shown = if d.lost.len() > LOST_SHOWN {
-        LOST_SHOWN - 1
-    } else {
-        d.lost.len()
-    };
-    lines.extend(d.lost[..shown].iter().map(|l| Line::from(l.clone())));
-    if shown < d.lost.len() {
-        let more = format!("… {} more", d.lost.len() - shown);
-        lines.push(Line::from(Span::styled(more, Style::new().dim())));
-    }
-    if !d.lost.is_empty() {
-        lines.push(Line::default());
-    }
-    let [yes, no] = d.keys();
-    let mut keys = key_hint(t, &yes.0, &yes.1);
-    keys.push(Span::raw("   "));
-    keys.extend(key_hint(t, &no.0, &no.1));
-    lines.push(Line::from(keys));
-
-    // A column of padding inside each border.
-    let width = (lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4).min(area.width);
-    let height = (lines.len() as u16 + 2).min(area.height);
-    let rect = Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    );
-    f.render_widget(Clear, rect);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::new().fg(t.error))
-        .padding(Padding::horizontal(1))
-        .style(Style::new().bg(t.sheet_bg));
-    f.render_widget(Paragraph::new(lines).block(block), rect);
-}
-
 /// The sheets the screen shows over the buffer, bottom first, each with
 /// whether it is dimmed, and whether the buffer is.
-fn overlay<V, A>(s: &mut Screen<V, A>, main: Rect) -> (Vec<(Sheet, bool)>, bool) {
+fn overlay<V, A, P>(s: &mut Screen<V, A, P>, main: Rect) -> (Vec<(Sheet, bool)>, bool) {
     let t = s.theme;
     if let Some(input) = s.input {
         if input.prompt == SEARCH_PROMPT {
@@ -290,7 +218,7 @@ fn overlay<V, A>(s: &mut Screen<V, A>, main: Rect) -> (Vec<(Sheet, bool)>, bool)
 /// The open menu's sheet: its title (and what it acts on), the guard's
 /// badge and note, its groups laid out across the width, and the command it
 /// is assembling.
-fn menu_sheet<V, A>(s: &Screen<V, A>, menu: &dyn OpenMenu<A>, width: u16) -> Sheet {
+fn menu_sheet<V, A, P>(s: &Screen<V, A, P>, menu: &dyn OpenMenu<A>, width: u16) -> Sheet {
     let t = s.theme;
     let mut title = vec![Span::styled(
         menu.title().to_string(),
@@ -333,7 +261,7 @@ fn menu_sheet<V, A>(s: &Screen<V, A>, menu: &dyn OpenMenu<A>, width: u16) -> She
 
 /// The search mini-buffer above the bottom bar: the query, and how many
 /// lines match with which one is at point and whether case counts.
-fn search_sheet<V, A>(s: &mut Screen<V, A>, input: &InputState) -> Sheet {
+fn search_sheet<V, A, P>(s: &mut Screen<V, A, P>, input: &InputState) -> Sheet {
     let t = s.theme;
     let (at, total) = s
         .pane
@@ -396,7 +324,7 @@ fn in_section_at_point<V>(pane: &Pane<V>, i: usize) -> bool {
     line.path.starts_with(&cur.path) && !line.is_spacer()
 }
 
-fn draw_pane<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
+fn draw_pane<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) {
     let t = s.theme;
     let cursor_bg = Style::new().bg(t.cursor_bg);
     let match_style = Style::new().bg(t.search_match_bg).fg(t.search_match_fg);
@@ -747,7 +675,7 @@ fn highlight(line: &Line<'static>, hl: Style, width: u16) -> Line<'static> {
     Line::from(spans)
 }
 
-fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
+fn draw_status_bar<V, A, P>(f: &mut Frame, s: &mut Screen<V, A, P>, area: Rect) {
     let t = s.theme;
     let base = Style::new().bg(t.bar_bg).fg(t.bar_fg);
 
@@ -762,7 +690,7 @@ fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
                 .collect()
         };
         let hints = match (s.input, s.transient) {
-            _ if s.confirm.is_some() => s.confirm.iter().flat_map(Dialog::keys).collect(),
+            _ if s.confirm.is_some() => s.confirm.iter().flat_map(|c| c.keys()).collect(),
             (Some(i), _) if i.prompt == SEARCH_PROMPT => {
                 fixed(&[("RET", "confirm, then n/N"), ("ESC", "back to origin")])
             }
@@ -850,7 +778,7 @@ fn draw_status_bar<V, A>(f: &mut Frame, s: &mut Screen<V, A>, area: Rect) {
 }
 
 /// The mode the bottom bar's pill names after the backend.
-fn mode<V, A>(s: &Screen<V, A>) -> String {
+fn mode<V, A, P>(s: &Screen<V, A, P>) -> String {
     if s.confirm.is_some() {
         "CONFIRM".into()
     } else if let Some(input) = s.input {
@@ -980,6 +908,7 @@ mod tests {
         use ratatui::text::Line;
 
         use crate::theme::Theme;
+        use crate::ui::confirm::Confirm;
         use crate::ui::input::{Candidate, Input, InputState};
         use crate::ui::pane::Pane;
         use crate::ui::render::{MenuExtras, Pill, SEARCH_PROMPT, Screen, draw};
@@ -1031,7 +960,7 @@ mod tests {
             Pane::new(root)
         }
 
-        fn render(width: u16, height: u16, s: Screen<'_, (), ()>) -> TestBackend {
+        fn render(width: u16, height: u16, s: Screen<'_, (), (), ()>) -> TestBackend {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let mut s = Some(s);
             terminal
@@ -1068,7 +997,7 @@ mod tests {
             assert_eq!(cell(39, 2).bg, t.band_bg);
         }
 
-        fn screen<'a>(t: &'a Theme, pane: Option<&'a mut Pane<()>>) -> Screen<'a, (), ()> {
+        fn screen<'a>(t: &'a Theme, pane: Option<&'a mut Pane<()>>) -> Screen<'a, (), (), ()> {
             Screen {
                 theme: t,
                 scrolloff: 0,
@@ -1103,9 +1032,10 @@ mod tests {
                 60,
                 20,
                 Screen {
-                    confirm: Some(super::super::Dialog {
-                        title: "Discard all unstaged changes?",
-                        lost: &lost,
+                    confirm: Some(&mut Confirm {
+                        prompt: "Discard all unstaged changes?".into(),
+                        lost,
+                        action: (),
                     }),
                     ..screen(&t, None)
                 },

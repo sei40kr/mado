@@ -10,7 +10,7 @@ use crate::jj::app::command::{Command, Menu};
 use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::types::DiffArea;
 use crate::ui::command::{FoldCmd, Shared};
-use crate::ui::render::{self, Dialog, Pill, Screen};
+use crate::ui::render::{self, Pill, Screen};
 
 use super::{App, BufferKind};
 
@@ -156,10 +156,7 @@ impl App {
                 gating: None,
                 extras,
                 hints,
-                confirm: self.confirm.as_ref().map(|c| Dialog {
-                    title: &c.prompt,
-                    lost: &c.lost,
-                }),
+                confirm: self.confirm.as_mut(),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),
                 help: self.help.as_mut(),

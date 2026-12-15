@@ -1,8 +1,9 @@
 use crate::jj::app::build::log_title;
 use crate::jj::app::menu::TransientAction;
 use crate::jj::op::{LogQuery, LogScope, Revset, TagName, TagOp};
+use crate::ui::confirm::Confirm;
 
-use super::super::{App, Confirm, Input, PendingAction};
+use super::super::{App, Input, PendingAction};
 
 impl App {
     fn tag_names(&self) -> Vec<String> {

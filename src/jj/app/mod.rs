@@ -43,6 +43,7 @@ use crate::jj::types::{
 use crate::jj::{Jj, JjError, Outcome};
 use crate::theme::Theme;
 use crate::ui::command::{NavCmd, Shared};
+use crate::ui::confirm::Confirm;
 use crate::ui::help::Help;
 use crate::ui::keymap::{KeyPress, Keymaps};
 use crate::ui::pane::Pane;
@@ -179,14 +180,7 @@ impl From<Event> for AppEvent {
 /// A mutation to run against the port on a worker thread.
 pub type BgOp = Box<dyn FnOnce(&dyn Jj) -> Result<Outcome, JjError> + Send + 'static>;
 
-/// A destructive action awaiting y/n confirmation.
-pub struct Confirm {
-    pub prompt: String,
-    /// What it loses, a line each, for the dialog.
-    pub lost: Vec<String>,
-    pub action: PendingAction,
-}
-
+/// What a confirm runs when answered yes.
 pub enum PendingAction {
     Jj { desc: String, run: BgOp },
 }
@@ -221,7 +215,7 @@ pub struct App {
     /// Earlier answers to each prompt, for M-p / M-n.
     pub history: crate::ui::input::History,
     pub input: Option<Input>,
-    pub confirm: Option<Confirm>,
+    pub confirm: Option<Confirm<PendingAction>>,
     pub help: Option<Help>,
     pub message: Option<String>,
     /// Toasts raised since the session last took them.

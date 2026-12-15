@@ -6,6 +6,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use crate::jj::app::menu::TransientResult;
 use crate::jj::types::rev_candidates;
 use crate::ui::component::{Component, Handled};
+use crate::ui::confirm::Answer;
 use crate::ui::input::InputResult;
 use crate::ui::keymap::{KeyPress, Lookup, normalize};
 
@@ -133,13 +134,10 @@ impl App {
     }
 
     fn on_confirm_key(&mut self, kp: &KeyPress) {
-        let Some(confirm) = self.confirm.take() else {
+        let Some(mut confirm) = self.confirm.take() else {
             return;
         };
-        if matches!(
-            kp.code,
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter
-        ) {
+        if let Handled::Emit(Answer::Yes) = confirm.handle_key(kp) {
             match confirm.action {
                 PendingAction::Jj { desc, run } => self.run_bg(desc, run),
             }

@@ -7,9 +7,10 @@ use crate::jj::app::section::{Group, SectionValue};
 use crate::jj::app::{BufferKind, build};
 use crate::jj::op::{LogQuery, LogScope, Restore, Revset};
 use crate::jj::types::{DiffArea, FileDiff, OpLogRow};
+use crate::ui::confirm::Confirm;
 use crate::ui::diff;
 
-use super::{App, Confirm, PendingAction};
+use super::{App, PendingAction};
 
 /// Each of `files` with the lines it changes: what restoring them loses.
 fn lost_files<'a>(files: impl IntoIterator<Item = &'a FileDiff>) -> Vec<String> {

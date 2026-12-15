@@ -3,7 +3,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use crate::ui::render::{self, Dialog, MenuExtras, Pill, Screen};
+use crate::ui::render::{self, MenuExtras, Pill, Screen};
 
 use super::menu::TransientAction;
 use super::{App, BufferKind, guard};
@@ -53,10 +53,7 @@ impl App {
                 gating: guard::gating(colocated, &gate),
                 extras,
                 hints,
-                confirm: self.confirm.as_ref().map(|c| Dialog {
-                    title: &c.prompt,
-                    lost: &c.lost,
-                }),
+                confirm: self.confirm.as_mut(),
                 busy: self.busy.as_deref(),
                 message: self.message.as_deref(),
                 help: self.help.as_mut(),

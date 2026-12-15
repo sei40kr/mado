@@ -6,12 +6,13 @@ use crate::git::op::{ApplyTo, Op, Pathspec, Rev};
 use crate::git::patch::{self, LineOp};
 use crate::git::types::{DiffArea, FileDiff};
 use crate::ui::command::{FoldCmd, Shared};
+use crate::ui::confirm::Confirm;
 use crate::ui::diff;
 
 use super::build::added_removed;
 use super::command::{Command, Menu};
 use super::section::{Group, SectionValue};
-use super::{App, BufferKind, Confirm, PendingAction};
+use super::{App, BufferKind, PendingAction};
 
 /// Each of `files` with the lines it changes: what discarding them loses.
 fn lost_files<'a>(files: impl IntoIterator<Item = &'a FileDiff>) -> Vec<String> {
