@@ -48,6 +48,7 @@ use crate::ui::help::Help;
 use crate::ui::key_seq::KeySeq;
 use crate::ui::keymap::Keymaps;
 use crate::ui::pane::Pane;
+use crate::ui::prompt::Prompt;
 use crate::ui::search::{self, Search};
 use crate::ui::toast::Toast;
 use crate::ui::transient::OpenMenu;
@@ -213,15 +214,10 @@ pub struct App {
     /// command toggles it); otherwise they are cut at the edge.
     pub wrap: bool,
     pub transient: Option<Box<dyn OpenMenu<TransientAction>>>,
-    /// The menu whose action opened the prompt in front, shown dimmed
-    /// above it until the flow ends.
-    pub behind: Option<Box<dyn OpenMenu<TransientAction>>>,
-    /// Earlier answers to each prompt, for M-p / M-n.
-    pub history: crate::ui::input::History,
     /// The menu `transient` shows; it decides the candidates of an
     /// argument's picker.
     pub menu: Option<Menu>,
-    pub input: Option<Input>,
+    pub prompt: Prompt<App, TransientAction>,
     pub confirm: Option<Confirm<PendingAction>>,
     pub help: Option<Help>,
     pub message: Option<String>,
@@ -270,10 +266,8 @@ impl App {
             scrolloff,
             wrap: false,
             transient: None,
-            behind: None,
-            history: Default::default(),
             menu: None,
-            input: None,
+            prompt: Prompt::new(|t| t.pill_git),
             confirm: None,
             help: None,
             message: None,
@@ -299,7 +293,7 @@ impl App {
     /// or help, or drops a pending key sequence.
     pub fn takes_esc(&self) -> bool {
         self.confirm.is_some()
-            || self.input.is_some()
+            || self.prompt.is_open()
             || self.search.is_open()
             || self.transient.is_some()
             || self.help.is_some()

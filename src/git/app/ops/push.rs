@@ -142,7 +142,7 @@ impl App {
             }
             PushAction::Refspecs => self.pick_remote("Push to remote", move |app, remote| {
                 let prompt = "Push refspecs (e.g. src:dst)";
-                app.input = Some(Input::plain(prompt, move |app, specs| {
+                app.prompt.open(Input::plain(prompt, move |app, specs| {
                     let refspecs = specs.split_whitespace().map(Refspec::parse).collect();
                     if let Some(refspecs) = app.accept(refspecs) {
                         app.run_op(format!("push {specs} to {remote}"), push(remote, refspecs));
@@ -369,7 +369,7 @@ mod tests {
         fake.set_list(List::Remotes, &["team/a"]);
         fake.set_list(List::RemoteBranches, &["team/a/feature"]);
         keys(&mut app, "pe");
-        assert_eq!(app.input.as_ref().unwrap().state.prompt, "Push main to");
+        assert_eq!(app.prompt.input().unwrap().state.prompt, "Push main to");
         answer(&mut app, "team/a/feature");
         settle(&mut app, &rx);
         assert_eq!(

@@ -549,7 +549,7 @@ mod tests {
         keys(&mut app, "rs");
         answer(&mut app, "topic");
         assert_eq!(
-            app.input.as_ref().unwrap().state.prompt,
+            app.prompt.input().unwrap().state.prompt,
             "Rebase from commit (inclusive) onto topic"
         );
         answer(&mut app, "def5678");

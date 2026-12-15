@@ -32,39 +32,42 @@ impl App {
             self.message = Some("no workspaces".into());
             return;
         }
-        self.input = Some(Input::picker(prompt, cands, move |app, text| {
-            if let Some(name) = app.accept(WorkspaceName::parse(&text)) {
-                then(app, name);
-            }
-        }));
+        self.prompt
+            .open(Input::picker(prompt, cands, move |app, text| {
+                if let Some(name) = app.accept(WorkspaceName::parse(&text)) {
+                    then(app, name);
+                }
+            }));
     }
 
     pub(super) fn workspace_action(&mut self, action: TransientAction) {
         match action {
             TransientAction::WorkspaceAdd => {
-                self.input = Some(Input::plain("Add workspace at", |app, text| {
-                    let path = text.trim();
-                    if path.is_empty() {
-                        app.message = Some("workspace path must not be empty".into());
-                        return;
-                    }
-                    app.workspace_bg(
-                        format!("add workspace {path}"),
-                        WorkspaceOp::Add {
-                            destination: path.into(),
-                        },
-                    );
-                }));
+                self.prompt
+                    .open(Input::plain("Add workspace at", |app, text| {
+                        let path = text.trim();
+                        if path.is_empty() {
+                            app.message = Some("workspace path must not be empty".into());
+                            return;
+                        }
+                        app.workspace_bg(
+                            format!("add workspace {path}"),
+                            WorkspaceOp::Add {
+                                destination: path.into(),
+                            },
+                        );
+                    }));
             }
             TransientAction::WorkspaceRename => {
-                self.input = Some(Input::plain("Rename current workspace to", |app, text| {
-                    if let Some(name) = app.accept(WorkspaceName::parse(&text)) {
-                        app.workspace_bg(
-                            format!("rename workspace to {name}"),
-                            WorkspaceOp::Rename(name),
-                        );
-                    }
-                }));
+                self.prompt
+                    .open(Input::plain("Rename current workspace to", |app, text| {
+                        if let Some(name) = app.accept(WorkspaceName::parse(&text)) {
+                            app.workspace_bg(
+                                format!("rename workspace to {name}"),
+                                WorkspaceOp::Rename(name),
+                            );
+                        }
+                    }));
             }
             TransientAction::WorkspaceUpdateStale => {
                 self.workspace_bg("update stale workspace".into(), WorkspaceOp::UpdateStale);
@@ -152,7 +155,7 @@ mod tests {
     fn add_runs_with_the_typed_path() {
         let (mut app, fake, rx) = app();
         app.invoke_transient(TransientAction::WorkspaceAdd);
-        app.input
+        app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "../ws2".into())
@@ -170,7 +173,7 @@ mod tests {
     fn add_rejects_empty_input() {
         let (mut app, fake, _rx) = app();
         app.invoke_transient(TransientAction::WorkspaceAdd);
-        app.input
+        app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "  ".into())
@@ -183,7 +186,7 @@ mod tests {
     fn rename_runs_with_the_typed_name() {
         let (mut app, fake, rx) = app();
         app.invoke_transient(TransientAction::WorkspaceRename);
-        app.input
+        app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "main".into())
@@ -214,7 +217,7 @@ mod tests {
         ] {
             let (mut app, _fake, _rx) = app();
             app.invoke_transient(action);
-            assert!(app.input.is_none());
+            assert!(!app.prompt.is_open());
             assert_eq!(app.message.as_deref(), Some("no workspaces"));
         }
     }
@@ -224,7 +227,7 @@ mod tests {
         let (mut app, fake, rx) = with_workspaces();
         at_ws2(&mut app);
         app.invoke_transient(TransientAction::WorkspaceForget);
-        assert!(app.input.is_none());
+        assert!(!app.prompt.is_open());
         let prompt = app.confirm.as_ref().map(|c| c.prompt.as_str());
         assert_eq!(prompt, Some("Forget workspace ws2?"));
         assert!(fake.calls().is_empty());
@@ -242,7 +245,7 @@ mod tests {
     fn forget_picks_a_workspace_when_none_is_at_point() {
         let (mut app, fake, _rx) = with_workspaces();
         app.invoke_transient(TransientAction::WorkspaceForget);
-        let input = app.input.take().unwrap();
+        let input = app.prompt.take().unwrap();
         assert_eq!(input.state.filtered(), vec!["default", "ws2"]);
         input.submit(&mut app, "ws2".into()).unwrap();
         let prompt = app.confirm.as_ref().map(|c| c.prompt.as_str());
@@ -263,7 +266,7 @@ mod tests {
     fn copy_root_picks_when_none_is_at_point() {
         let (mut app, _fake, _rx) = with_workspaces();
         app.invoke_transient(TransientAction::WorkspaceCopyRoot);
-        app.input
+        app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "default".into())

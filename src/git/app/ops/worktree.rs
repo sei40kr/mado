@@ -61,18 +61,20 @@ impl App {
     pub(in crate::git::app) fn worktree_action(&mut self, action: WorktreeAction, force: bool) {
         match action {
             WorktreeAction::Checkout => {
-                self.input = Some(Input::plain("Create worktree at path", move |app, path| {
-                    if let Some(path) = app.accept(Location::parse(&path)) {
-                        app.checkout_in_worktree(path, force);
-                    }
-                }));
+                self.prompt
+                    .open(Input::plain("Create worktree at path", move |app, path| {
+                        if let Some(path) = app.accept(Location::parse(&path)) {
+                            app.checkout_in_worktree(path, force);
+                        }
+                    }));
             }
             WorktreeAction::CheckoutNew => {
-                self.input = Some(Input::plain("New branch name", move |app, name| {
-                    if let Some(name) = app.accept(Name::parse(&name)) {
-                        app.new_branch_worktree(name, force);
-                    }
-                }));
+                self.prompt
+                    .open(Input::plain("New branch name", move |app, name| {
+                        if let Some(name) = app.accept(Name::parse(&name)) {
+                            app.new_branch_worktree(name, force);
+                        }
+                    }));
             }
             WorktreeAction::Move => {
                 let worktrees = self.git.list(List::LinkedWorktrees);
@@ -81,8 +83,8 @@ impl App {
                     worktrees,
                     "no linked worktrees",
                     move |app, from| {
-                        app.input =
-                            Some(Input::plain(format!("Move {from} to"), move |app, to| {
+                        app.prompt
+                            .open(Input::plain(format!("Move {from} to"), move |app, to| {
                                 if let Some(to) = app.accept(Location::parse(&to)) {
                                     let desc = format!("move worktree {from} to {to}");
                                     app.run_op(
@@ -144,18 +146,19 @@ impl App {
                 let Some(start) = app.accept(Rev::parse(&start)) else {
                     return;
                 };
-                app.input = Some(Input::plain("Create worktree at path", move |app, path| {
-                    if let Some(path) = app.accept(Location::parse(&path)) {
-                        let desc = format!("worktree {path} new branch {name}");
-                        let op = WorktreeOp::AddBranch {
-                            name,
-                            path,
-                            start,
-                            force,
-                        };
-                        app.run_op(desc, Op::Worktree(op));
-                    }
-                }));
+                app.prompt
+                    .open(Input::plain("Create worktree at path", move |app, path| {
+                        if let Some(path) = app.accept(Location::parse(&path)) {
+                            let desc = format!("worktree {path} new branch {name}");
+                            let op = WorktreeOp::AddBranch {
+                                name,
+                                path,
+                                start,
+                                force,
+                            };
+                            app.run_op(desc, Op::Worktree(op));
+                        }
+                    }));
             },
         );
     }
@@ -174,7 +177,7 @@ mod tests {
     }
 
     fn prompt(app: &crate::git::app::App) -> &str {
-        &app.input.as_ref().unwrap().state.prompt
+        &app.prompt.input().unwrap().state.prompt
     }
 
     #[test]

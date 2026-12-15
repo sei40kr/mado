@@ -68,7 +68,7 @@ impl App {
                 jj.rebase(&op)
             });
         });
-        self.input = Some(
+        self.prompt.open(
             input
                 .crumbs(["Rebase", scope, "destination"])
                 .fallback("passes the input as a revset")
@@ -448,7 +448,7 @@ mod tests {
         });
         let offered = |app: &mut App, kind| {
             app.rebase_action(kind, EmptiedCommits::Keep);
-            let input = app.input.take().unwrap();
+            let input = app.prompt.take().unwrap();
             input
                 .state
                 .candidates
@@ -483,7 +483,7 @@ mod tests {
     #[test]
     fn the_destination_picker_groups_bookmarks_revisions_and_tags() {
         let mut app = picking("");
-        let input = app.input.as_ref().unwrap();
+        let input = app.prompt.input().unwrap();
         assert_eq!(
             input.state.filtered(),
             [

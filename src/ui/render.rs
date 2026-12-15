@@ -139,21 +139,9 @@ fn overlay<V, A, P>(s: &mut Screen<V, A, P>, main: Rect) -> (Vec<(Sheet, bool)>,
         return (vec![(line.clone(), false)], false);
     }
     if let Some(input) = s.input {
-        let mut flow = input.crumbs.clone();
-        if flow.is_empty()
-            && let Some(menu) = s.behind
-        {
-            flow = vec![menu.title().to_string(), input.prompt.clone()];
-        }
-        let rule = if input.is_picker() {
-            s.pill.color
-        } else {
-            t.input_prompt
-        };
-        let mut sheets = vec![(
-            sheet::input_sheet(t, input, flow, rule, main.width, main.height),
-            false,
-        )];
+        let menu = s.behind.map(|m| m.title());
+        let sheet = sheet::input_sheet(t, input, menu, s.pill.color, main.width, main.height);
+        let mut sheets = vec![(sheet, false)];
         if input.mode == InputMode::Plain
             && let Some(menu) = s.behind
         {

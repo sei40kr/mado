@@ -195,7 +195,8 @@ impl App {
         candidates: Vec<String>,
         on_submit: impl FnOnce(&mut App, String) + 'static,
     ) {
-        self.input = Some(Input::picker(prompt, candidates, on_submit));
+        self.prompt
+            .open(Input::picker(prompt, candidates, on_submit));
     }
 
     /// Prompt over a closed set: only a listed candidate submits, and an
@@ -211,7 +212,8 @@ impl App {
             self.message = Some(empty.into());
             return;
         }
-        self.input = Some(Input::strict_picker(prompt, candidates, on_submit));
+        self.prompt
+            .open(Input::strict_picker(prompt, candidates, on_submit));
     }
 
     /// A picker over every branch, remote branch and tag, grouped and

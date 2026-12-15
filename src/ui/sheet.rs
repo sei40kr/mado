@@ -260,20 +260,27 @@ fn input_line(t: &Theme, input: &InputState) -> Line<'static> {
 /// Screen columns from which a picker shows the selection's preview.
 pub const PREVIEW_MIN_WIDTH: u16 = 140;
 
-/// The sheet of a prompt or picker. `crumbs` is the flow it belongs to;
-/// `height` bounds the list.
+/// The sheet of a prompt or picker. Its title is the flow it belongs to:
+/// its crumbs, else the title of the `menu` it came from and its prompt. A
+/// picker is ruled in `accent`; `height` bounds its list.
 pub fn input_sheet(
     t: &Theme,
     input: &InputState,
-    flow: Vec<String>,
-    rule: Color,
+    menu: Option<&str>,
+    accent: Color,
     width: u16,
     height: u16,
 ) -> Sheet {
-    let mut title = flow;
+    let mut title = input.crumbs.clone();
     if title.is_empty() {
+        title.extend(menu.map(str::to_string));
         title.push(input.prompt.clone());
     }
+    let rule = if input.is_picker() {
+        accent
+    } else {
+        t.input_prompt
+    };
     let mut aside = Line::default();
     let mut body = vec![input_line(t, input)];
     match &input.check {

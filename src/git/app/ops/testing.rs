@@ -19,7 +19,7 @@ use super::super::{App, Event};
 /// Type `text` into the open prompt and submit it. With no candidate
 /// matching, a picker submits the text itself.
 pub(super) fn answer(app: &mut App, text: &str) {
-    app.input.as_mut().expect("a prompt is open").state.text = text.into();
+    app.prompt.input_mut().expect("a prompt is open").state.text = text.into();
     app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 }
 

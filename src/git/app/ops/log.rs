@@ -342,7 +342,7 @@ mod tests {
             )
         );
         keys(&mut app, "lO");
-        assert_eq!(app.input.as_ref().unwrap().state.prompt, "Show reflog for");
+        assert_eq!(app.prompt.input().unwrap().state.prompt, "Show reflog for");
         answer(&mut app, "topic");
         assert_eq!(
             logged(&rx),

@@ -119,13 +119,17 @@ impl App {
             candidates.extend(self.git.list(List::Branches));
         }
         let prompt = format!("Set {}", state.var.key());
+        // The flow names the menu the prompt is asked over.
+        let menu = self.transient.as_ref().map(|m| m.title().to_string());
+        let flow = menu.into_iter().chain([prompt.clone()]);
         let var = state.var;
         let input = Input::picker(prompt, candidates, move |app, value| {
             let value = (!value.is_empty() && value != UNSET).then_some(value);
             app.set_variable(key, var, value);
         })
+        .crumbs(flow)
         .allow_empty();
-        self.input = Some(match state.value {
+        self.prompt.open(match state.value {
             Some(value) => input.with_text(value),
             None => input,
         });

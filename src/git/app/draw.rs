@@ -46,9 +46,9 @@ impl App {
                 search: self.search.query(),
                 search_line,
                 which_key: self.keys.at(kind).which_key(&self.theme),
-                input: self.input.as_ref().map(|i| &i.state),
+                input: self.prompt.input().map(|i| &i.state),
                 transient: self.transient.as_deref(),
-                behind: self.behind.as_deref().or(self.transient.as_deref()),
+                behind: self.prompt.behind().or(self.transient.as_deref()),
                 gating: guard::gating(colocated, &gate),
                 extras,
                 hints,
@@ -545,7 +545,7 @@ mod tests {
         fake.set_rev(RevQuery::Short(Rev::parse("main").unwrap()), "a1b2c3d");
         crate::git::app::tests::keys(&mut app, "bcmain");
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(app.input.as_ref().unwrap().state.text.is_empty());
+        assert!(app.prompt.input().unwrap().state.text.is_empty());
         let placeholder = render_at(&mut app, 80, 30);
         assert!(format!("{placeholder:?}").contains("feat/search-ui"));
         crate::git::app::tests::keys(&mut app, "feat/search-ui");

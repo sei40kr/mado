@@ -1,0 +1,186 @@
+//! The open prompt: an input, with the menu whose action opened it kept
+//! dimmed above until the flow ends, and the answers given to each prompt.
+
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+
+use crate::theme::Theme;
+use crate::ui::component::{Component, Handled};
+use crate::ui::input::{History, Input, InputResult};
+use crate::ui::keymap::KeyPress;
+use crate::ui::sheet;
+use crate::ui::transient::OpenMenu;
+
+/// `A` is the app the inputs' callbacks drive, `T` the action type of the
+/// menu behind.
+pub struct Prompt<A, T> {
+    open: Option<Open<A, T>>,
+    /// Earlier answers to each prompt, for M-p / M-n.
+    history: History,
+    /// The backend's colour, which rules a picker's sheet.
+    accent: fn(&Theme) -> Color,
+}
+
+struct Open<A, T> {
+    input: Input<A>,
+    /// It closes with the prompt.
+    behind: Option<Box<dyn OpenMenu<T>>>,
+}
+
+/// What a key the prompt takes tells its parent.
+#[allow(clippy::large_enum_variant)] // one per key, handled at once
+pub enum Asked<A, T> {
+    Cancelled,
+    /// RET: the parent runs `input`'s submit with the app, then hands
+    /// `behind` to `carry`, so a prompt the answer opens keeps the menu.
+    Answered {
+        input: Input<A>,
+        value: String,
+        behind: Option<Box<dyn OpenMenu<T>>>,
+    },
+}
+
+impl<A, T> Prompt<A, T> {
+    pub fn new(accent: fn(&Theme) -> Color) -> Self {
+        Self {
+            open: None,
+            history: History::default(),
+            accent,
+        }
+    }
+
+    /// Open `input` in place of any prompt open, with its earlier answers.
+    pub fn open(&mut self, mut input: Input<A>) {
+        self.history.attach(&mut input.state);
+        self.open = Some(Open {
+            input,
+            behind: None,
+        });
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub fn input(&self) -> Option<&Input<A>> {
+        self.open.as_ref().map(|o| &o.input)
+    }
+
+    pub fn input_mut(&mut self) -> Option<&mut Input<A>> {
+        self.open.as_mut().map(|o| &mut o.input)
+    }
+
+    /// Close the prompt, handing back its input.
+    pub fn take(&mut self) -> Option<Input<A>> {
+        self.open.take().map(|o| o.input)
+    }
+
+    pub fn behind(&self) -> Option<&dyn OpenMenu<T>> {
+        self.open.as_ref()?.behind.as_deref()
+    }
+
+    /// Keep `menu`, whose action has just run, dimmed above the prompt that
+    /// action opened; with none open, the menu closes.
+    pub fn carry(&mut self, menu: Option<Box<dyn OpenMenu<T>>>) {
+        if let Some(open) = self.open.as_mut() {
+            open.behind = menu;
+        }
+    }
+}
+
+impl<A, T> Component for Prompt<A, T> {
+    type Msg = Asked<A, T>;
+
+    /// The open prompt takes every key.
+    fn handle_key(&mut self, key: &KeyPress) -> Handled<Asked<A, T>> {
+        let Some(mut open) = self.open.take() else {
+            return Handled::Ignored;
+        };
+        match open.input.state.on_key(key) {
+            InputResult::Consumed => {
+                open.input.refresh();
+                self.open = Some(open);
+                Handled::Consumed
+            }
+            InputResult::Cancel => Handled::Emit(Asked::Cancelled),
+            InputResult::Submit(value) => {
+                self.history.record(&open.input.state, &value);
+                Handled::Emit(Asked::Answered {
+                    input: open.input,
+                    value,
+                    behind: open.behind,
+                })
+            }
+        }
+    }
+
+    /// The input's sheet at the bottom of `area`.
+    fn draw(&mut self, f: &mut Frame, area: Rect, t: &Theme) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let menu = open.behind.as_ref().map(|m| m.title());
+        let accent = (self.accent)(t);
+        let sheet = sheet::input_sheet(t, &open.input.state, menu, accent, area.width, area.height);
+        sheet::draw(f, t, area, sheet);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+    use super::*;
+    use crate::ui::transient::{MenuDef, TransientState};
+
+    static MENU: MenuDef<(), ()> = MenuDef {
+        title: "Branch",
+        groups: &[],
+    };
+
+    fn menu() -> Option<Box<dyn OpenMenu<()>>> {
+        Some(Box::new(TransientState::new(&MENU)))
+    }
+
+    fn press(prompt: &mut Prompt<(), ()>, code: KeyCode) -> Handled<Asked<(), ()>> {
+        prompt.handle_key(&KeyPress::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn the_menu_behind_goes_on_to_a_follow_up_prompt_and_closes_with_the_last() {
+        let mut prompt = Prompt::new(|t| t.pill_git);
+        prompt.carry(menu());
+        assert!(prompt.behind().is_none(), "no prompt to keep it");
+
+        prompt.open(Input::plain("Name", |_, _| {}));
+        prompt.carry(menu());
+        press(&mut prompt, KeyCode::Char('x'));
+        let Handled::Emit(Asked::Answered { value, behind, .. }) =
+            press(&mut prompt, KeyCode::Enter)
+        else {
+            panic!("RET answers");
+        };
+        assert_eq!(value, "x");
+        prompt.open(Input::plain("Start", |_, _| {}));
+        prompt.carry(behind);
+        assert_eq!(prompt.behind().map(|m| m.title()), Some("Branch"));
+
+        assert!(matches!(
+            press(&mut prompt, KeyCode::Esc),
+            Handled::Emit(Asked::Cancelled)
+        ));
+        assert!(!prompt.is_open() && prompt.behind().is_none());
+    }
+
+    #[test]
+    fn a_prompt_recalls_its_earlier_answers() {
+        let mut prompt = Prompt::<(), ()>::new(|t| t.pill_git);
+        prompt.open(Input::plain("Name", |_, _| {}));
+        press(&mut prompt, KeyCode::Char('x'));
+        press(&mut prompt, KeyCode::Enter);
+        prompt.open(Input::plain("Name", |_, _| {}));
+        prompt.handle_key(&KeyPress::new(KeyCode::Char('p'), KeyModifiers::ALT));
+        assert_eq!(prompt.input().map(|i| i.state.text.as_str()), Some("x"));
+    }
+}

@@ -228,7 +228,7 @@ mod tests {
     fn pick_fast_forwards_by_default_with_the_chosen_arguments() {
         let (mut app, fake, rx) = status_app();
         keys(&mut app, "A-m");
-        assert_eq!(app.input.as_ref().unwrap().state.candidates, ["1", "2"]);
+        assert_eq!(app.prompt.input().unwrap().state.candidates, ["1", "2"]);
         answer(&mut app, "2");
         keys(&mut app, "=s");
         answer(&mut app, "ours");

@@ -30,7 +30,7 @@ impl App {
             return;
         }
         if action == TransientAction::TagCreate {
-            self.input = Some(Input::plain(
+            self.prompt.open(Input::plain(
                 format!("Create tag at {rev}"),
                 move |app, text| {
                     if let Some(name) = app.accept(TagName::parse(&text)) {
@@ -48,7 +48,7 @@ impl App {
             self.message = Some("no tags".into());
             return;
         }
-        self.input = Some(match action {
+        self.prompt.open(match action {
             TransientAction::TagMove => {
                 Input::picker(format!("Move tag to {rev}"), cands, move |app, text| {
                     if let Some(name) = app.accept(TagName::parse(&text)) {
@@ -138,7 +138,7 @@ mod tests {
     fn create_tags_the_revision_at_point() {
         let (mut app, fake, rx) = at_xyz_with_v1();
         app.invoke_transient(TransientAction::TagCreate);
-        app.input
+        app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "v2".into())
@@ -157,7 +157,7 @@ mod tests {
     fn create_rejects_an_invalid_name() {
         let (mut app, fake, _rx) = app();
         app.invoke_transient(TransientAction::TagCreate);
-        app.input
+        app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "v 1".into())
@@ -171,7 +171,7 @@ mod tests {
         for action in [TransientAction::TagMove, TransientAction::TagDelete] {
             let (mut app, _fake, _rx) = app();
             app.invoke_transient(action);
-            assert!(app.input.is_none());
+            assert!(!app.prompt.is_open());
             assert_eq!(app.message.as_deref(), Some("no tags"));
         }
     }
@@ -180,7 +180,7 @@ mod tests {
     fn move_retags_the_revision_at_point() {
         let (mut app, fake, rx) = at_xyz_with_v1();
         app.invoke_transient(TransientAction::TagMove);
-        let input = app.input.take().unwrap();
+        let input = app.prompt.take().unwrap();
         assert_eq!(input.state.filtered(), vec!["v1"]);
         input.submit(&mut app, "v1".into()).unwrap();
         settle(&mut app, &rx);
@@ -197,7 +197,7 @@ mod tests {
     fn delete_asks_first() {
         let (mut app, fake, rx) = at_xyz_with_v1();
         app.invoke_transient(TransientAction::TagDelete);
-        app.input
+        app.prompt
             .take()
             .unwrap()
             .submit(&mut app, "v1".into())

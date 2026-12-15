@@ -141,25 +141,27 @@ impl App {
     pub(in crate::git::app) fn remote_action(&mut self, action: RemoteAction) {
         match action {
             RemoteAction::Add { fetch } => {
-                self.input = Some(Input::plain("Remote name", move |app, name| {
-                    let Some(name) = app.accept(Name::parse(&name)) else {
-                        return;
-                    };
-                    app.input = Some(Input::plain("Remote url", move |app, url| {
-                        if let Some(url) = app.accept(Location::parse(&url)) {
-                            let desc = format!("add remote {name}");
-                            app.run_op(desc, Op::Remote(RemoteOp::Add { name, url, fetch }));
-                        }
+                self.prompt
+                    .open(Input::plain("Remote name", move |app, name| {
+                        let Some(name) = app.accept(Name::parse(&name)) else {
+                            return;
+                        };
+                        app.prompt.open(Input::plain("Remote url", move |app, url| {
+                            if let Some(url) = app.accept(Location::parse(&url)) {
+                                let desc = format!("add remote {name}");
+                                app.run_op(desc, Op::Remote(RemoteOp::Add { name, url, fetch }));
+                            }
+                        }));
                     }));
-                }));
             }
             RemoteAction::Rename => self.pick_remote("Rename remote", |app, from| {
-                app.input = Some(Input::plain(format!("Rename {from} to"), move |app, to| {
-                    if let Some(to) = app.accept(Name::parse(&to)) {
-                        let desc = format!("rename remote {from} to {to}");
-                        app.run_op(desc, Op::Remote(RemoteOp::Rename { from, to }));
-                    }
-                }));
+                app.prompt
+                    .open(Input::plain(format!("Rename {from} to"), move |app, to| {
+                        if let Some(to) = app.accept(Name::parse(&to)) {
+                            let desc = format!("rename remote {from} to {to}");
+                            app.run_op(desc, Op::Remote(RemoteOp::Rename { from, to }));
+                        }
+                    }));
             }),
             RemoteAction::Remove => self.pick_remote("Remove remote", |app, remote| {
                 let desc = format!("remove remote {remote}");
@@ -229,7 +231,7 @@ mod tests {
         let (mut app, fake, rx) = status_app();
         keys(&mut app, "Ma");
         answer(&mut app, "upstream");
-        assert_eq!(app.input.as_ref().unwrap().state.prompt, "Remote url");
+        assert_eq!(app.prompt.input().unwrap().state.prompt, "Remote url");
         answer(&mut app, "../upstream repo");
         settle(&mut app, &rx);
         assert_eq!(
@@ -297,7 +299,7 @@ mod tests {
     fn remote_pickers_without_remotes_say_so() {
         let (mut app, _fake, _rx) = status_app();
         keys(&mut app, "Mk");
-        assert!(app.input.is_none());
+        assert!(!app.prompt.is_open());
         assert_eq!(app.message.as_deref(), Some("no remotes"));
     }
 
@@ -332,7 +334,7 @@ mod tests {
         answer(&mut app, "fork");
         assert_eq!(app.transient.as_ref().unwrap().title(), "Configure remote");
         keys(&mut app, "u");
-        let input = &app.input.as_ref().unwrap().state;
+        let input = &app.prompt.input().unwrap().state;
         assert_eq!(input.prompt, "Set remote.fork.url");
         assert_eq!(input.candidates, vec!["(unset)"]);
         answer(&mut app, "../fork");

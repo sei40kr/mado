@@ -37,7 +37,7 @@ impl App {
                 if candidates.is_empty() {
                     self.message = Some("no local bookmarks".into());
                 } else {
-                    self.input = Some(Input::picker(
+                    self.prompt.open(Input::picker(
                         "Push bookmark",
                         candidates,
                         move |app, text| {

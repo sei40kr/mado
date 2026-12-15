@@ -162,7 +162,7 @@ mod tests {
         keys(&mut app, "cF");
         // The picker offers branches with the commit at point first; type
         // the target instead.
-        app.input.as_mut().unwrap().state.text = "def5678".into();
+        app.prompt.input_mut().unwrap().state.text = "def5678".into();
         app.on_key(ratatui::crossterm::event::KeyEvent::new(
             ratatui::crossterm::event::KeyCode::Enter,
             ratatui::crossterm::event::KeyModifiers::NONE,
@@ -196,7 +196,7 @@ mod tests {
         app.snapshot = Some(snapshot);
         keys(&mut app, "cf");
         assert_eq!(app.message.as_deref(), Some("nothing staged"));
-        assert!(app.input.is_none());
+        assert!(!app.prompt.is_open());
         assert!(fake.ops().is_empty());
     }
 }

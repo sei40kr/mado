@@ -221,7 +221,7 @@ mod tests {
         goto(&mut app, "stash@{1}");
         keys(&mut app, "Za");
         assert_eq!(
-            app.input.as_ref().unwrap().state.candidates,
+            app.prompt.input().unwrap().state.candidates,
             ["stash@{1}: On main: fix", "stash@{0}: WIP on main"]
         );
         answer(&mut app, "");
@@ -253,6 +253,6 @@ mod tests {
         let (mut app, _fake, _rx) = status_app();
         keys(&mut app, "Zk");
         assert_eq!(app.message.as_deref(), Some("no stashes"));
-        assert!(app.input.is_none());
+        assert!(!app.prompt.is_open());
     }
 }

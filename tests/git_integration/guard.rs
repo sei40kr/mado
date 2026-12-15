@@ -141,7 +141,7 @@ fn blocked_operations_leave_the_repository_as_it_was() {
     // Checkout, from the branch menu that stays open for what it allows.
     keys(&mut app, "bb");
     assert!(app.transient.is_some());
-    assert!(app.input.is_none(), "no picker opened");
+    assert!(!app.prompt.is_open(), "no picker opened");
     assert_eq!(repo.id("HEAD"), head);
 }
 

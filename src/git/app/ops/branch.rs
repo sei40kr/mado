@@ -151,7 +151,7 @@ impl App {
                         app.run_op(format!("checkout {rev}"), Op::Checkout(rev));
                     }
                 });
-                self.input = Some(
+                self.prompt.open(
                     picker
                         .crumbs(["Branch", "checkout"])
                         .fallback("checks out the input as a rev")
@@ -179,13 +179,13 @@ impl App {
                 };
                 let input = Input::plain(prompt, move |app, name| app.spin_off(name, checkout));
                 let check = self.new_branch_check(|name| format!("{name} is free"));
-                self.input = Some(input.check(check));
+                self.prompt.open(input.check(check));
             }
             BranchAction::Configure => self.configure_branch(),
             BranchAction::Rename => {
                 self.pick_local_branch("Rename branch", |app, from| {
                     let prompt = format!("Rename branch '{from}' to");
-                    app.input = Some(Input::plain(prompt, move |app, to| {
+                    app.prompt.open(Input::plain(prompt, move |app, to| {
                         if let Some(to) = app.accept(Name::parse(&to)) {
                             let desc = format!("rename branch {from} to {to}");
                             app.run_op(desc, Op::RenameBranch { from, to });
@@ -256,7 +256,7 @@ impl App {
         let picker = picker
             .crumbs(["Branch", "new branch", "from"])
             .fallback("starts at the input as a rev");
-        self.input = Some(picker);
+        self.prompt.open(picker);
     }
 
     /// Name a branch starting at `start`: the name is judged as it is
@@ -285,7 +285,7 @@ impl App {
             };
             app.run_op(desc, create(name));
         });
-        self.input = Some(
+        self.prompt.open(
             input
                 .crumbs(crumbs)
                 .placeholder("feat/search-ui")
@@ -425,7 +425,7 @@ mod tests {
 
     /// Answer the open prompt with `text`.
     fn prompt(app: &App) -> &str {
-        &app.input.as_ref().expect("a prompt is open").state.prompt
+        &app.prompt.input().expect("a prompt is open").state.prompt
     }
 
     fn menu_lines(app: &App) -> Vec<String> {
@@ -468,7 +468,7 @@ mod tests {
         fake.set_list(List::LocalBranches, &["main", "topic"]);
         keys(&mut app, "bl");
         assert_eq!(
-            app.input.as_ref().unwrap().state.candidates,
+            app.prompt.input().unwrap().state.candidates,
             vec!["main", "topic"]
         );
         answer(&mut app, "topic");
@@ -484,7 +484,7 @@ mod tests {
             answer(&mut app, "def5678");
             assert_eq!(prompt(&app), "Name");
             assert_eq!(
-                app.input.as_ref().unwrap().state.crumbs,
+                app.prompt.input().unwrap().state.crumbs,
                 ["Branch", "new branch", "from def5678", "name"]
             );
             answer(&mut app, "topic");
@@ -514,7 +514,7 @@ mod tests {
             keys(&mut app, "bc");
             answer(&mut app, "main");
             keys(&mut app, typed);
-            let state = &app.input.as_ref().unwrap().state;
+            let state = &app.prompt.input().unwrap().state;
             let verdict = verdict.map(String::from).map_err(String::from);
             assert_eq!(state.check, Some(verdict.clone()), "{typed}");
             if verdict.is_ok() {
@@ -528,7 +528,7 @@ mod tests {
                 settle(&mut app, &rx);
                 assert_eq!(fake.ops().len(), 1, "{typed}");
             } else {
-                assert!(app.input.is_some(), "RET is refused for {typed}");
+                assert!(app.prompt.is_open(), "RET is refused for {typed}");
                 assert!(fake.ops().is_empty(), "{typed}");
             }
         }
@@ -547,12 +547,12 @@ mod tests {
                 fake.set_list(List::LocalBranches, &["main"]);
                 keys(&mut app, menu_keys);
                 keys(&mut app, typed);
-                let state = &app.input.as_ref().unwrap().state;
+                let state = &app.prompt.input().unwrap().state;
                 let verdict = verdict.map(String::from).map_err(String::from);
                 assert_eq!(state.check, Some(verdict.clone()), "{menu_keys} {typed}");
                 if verdict.is_err() {
                     app.on_key(enter());
-                    assert!(app.input.is_some(), "RET is refused for {typed}");
+                    assert!(app.prompt.is_open(), "RET is refused for {typed}");
                     assert!(fake.ops().is_empty(), "{menu_keys} {typed}");
                 }
             }
@@ -573,7 +573,7 @@ mod tests {
             date: String::new(),
         }]);
         keys(&mut app, "bb");
-        let preview = |app: &App| app.input.as_ref().unwrap().state.preview.clone();
+        let preview = |app: &App| app.prompt.input().unwrap().state.preview.clone();
         assert_eq!(preview(&app).as_deref(), Some("git checkout topic"));
         keys(&mut app, "HEAD~2");
         assert_eq!(preview(&app).as_deref(), Some("git checkout HEAD~2"));
@@ -709,7 +709,7 @@ mod tests {
         keys(&mut app, "bx");
         answer(&mut app, "topic");
         assert_eq!(
-            app.input.as_ref().unwrap().state.candidates,
+            app.prompt.input().unwrap().state.candidates,
             vec!["origin/topic", "main"]
         );
         answer(&mut app, "origin/topic");
@@ -787,7 +787,7 @@ mod tests {
     fn branch_pickers_without_local_branches_say_so() {
         let (mut app, _fake, _rx) = status_app();
         keys(&mut app, "bk");
-        assert!(app.input.is_none());
+        assert!(!app.prompt.is_open());
         assert_eq!(app.message.as_deref(), Some("no local branches"));
     }
 
@@ -839,7 +839,7 @@ mod tests {
         fake.set_list(List::Branches, &["main", "origin/main"]);
         fake.set_variable(&var("main", BranchVar::Upstream), "origin/main");
         keys(&mut app, "bu");
-        let input = &app.input.as_ref().unwrap().state;
+        let input = &app.prompt.input().unwrap().state;
         assert_eq!(input.prompt, "Set branch.main.upstream");
         assert_eq!(input.text, "origin/main");
         assert_eq!(input.candidates, vec!["(unset)", "main", "origin/main"]);

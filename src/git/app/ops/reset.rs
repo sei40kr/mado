@@ -119,7 +119,7 @@ mod tests {
             ('i', "Reset index to", "reset index to HEAD~1 done"),
         ] {
             keys(&mut app, &format!("O{key}"));
-            assert_eq!(app.input.as_ref().unwrap().state.prompt, prompt);
+            assert_eq!(app.prompt.input().unwrap().state.prompt, prompt);
             answer(&mut app, "HEAD~1");
             finish(&mut app, &rx);
             assert_eq!(app.message.as_deref(), Some(done));

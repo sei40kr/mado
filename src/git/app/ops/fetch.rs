@@ -122,12 +122,13 @@ impl App {
                 });
             }
             FetchAction::Refspec => self.pick_remote("Fetch from remote", move |app, remote| {
-                app.input = Some(Input::plain("Fetch refspec", move |app, spec| {
-                    if let Some(spec) = app.accept(Refspec::parse(&spec)) {
-                        let desc = format!("fetch {spec} from {remote}");
-                        app.run_op(desc, fetch(remote, Some(spec)));
-                    }
-                }));
+                app.prompt
+                    .open(Input::plain("Fetch refspec", move |app, spec| {
+                        if let Some(spec) = app.accept(Refspec::parse(&spec)) {
+                            let desc = format!("fetch {spec} from {remote}");
+                            app.run_op(desc, fetch(remote, Some(spec)));
+                        }
+                    }));
             }),
         }
     }

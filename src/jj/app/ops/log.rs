@@ -36,16 +36,17 @@ impl App {
             .iter()
             .map(ToString::to_string)
             .collect();
-        self.input = Some(Input::picker("Log revset", candidates, move |app, text| {
-            let Some(revset) = app.accept(Revset::parse(&text)) else {
-                return;
-            };
-            let title = log_title(Some(&revset), limit);
-            let query = LogQuery {
-                scope: LogScope::Revset(revset),
-                limit,
-            };
-            app.load_log(title, query, false);
-        }));
+        self.prompt
+            .open(Input::picker("Log revset", candidates, move |app, text| {
+                let Some(revset) = app.accept(Revset::parse(&text)) else {
+                    return;
+                };
+                let title = log_title(Some(&revset), limit);
+                let query = LogQuery {
+                    scope: LogScope::Revset(revset),
+                    limit,
+                };
+                app.load_log(title, query, false);
+            }));
     }
 }

@@ -262,7 +262,7 @@ mod tests {
         fake.set_list(List::SigningKeys, &["ABCD1234 A U Thor <a@example.com>"]);
         keys(&mut app, "m-A");
         assert_eq!(
-            app.input.as_ref().unwrap().state.candidates,
+            app.prompt.input().unwrap().state.candidates,
             ["histogram", "minimal", "patience", "myers"]
         );
         answer(&mut app, "patience");

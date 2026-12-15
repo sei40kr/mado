@@ -114,7 +114,7 @@ impl App {
                             return;
                         };
                         // Second prompt: the new name, with the old one closed over.
-                        app.input = Some(Input::plain(
+                        app.prompt.open(Input::plain(
                             format!("Rename {from} to"),
                             move |app, text| {
                                 if let Some(to) = app.accept(BookmarkName::parse(&text)) {
@@ -165,7 +165,9 @@ impl App {
                 }),
             _ => unreachable!("routed by invoke_transient"),
         };
-        self.input = input;
+        if let Some(input) = input {
+            self.prompt.open(input);
+        }
     }
 
     /// The picker candidates, or `None` (with a "no bookmarks" message) when

@@ -154,8 +154,8 @@ fn every_destination_the_picker_offers_for_with_descendants_is_accepted() {
     settle(&mut app, &rx);
     app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
     let offered: Vec<String> = app
-        .input
-        .as_ref()
+        .prompt
+        .input()
         .unwrap()
         .state
         .candidates

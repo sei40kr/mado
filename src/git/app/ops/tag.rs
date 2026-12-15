@@ -83,7 +83,7 @@ impl App {
     pub(in crate::git::app) fn tag_action(&mut self, action: TagAction, options: TagOptions) {
         match action {
             TagAction::Create => {
-                self.input = Some(Input::plain("Tag name", move |app, name| {
+                self.prompt.open(Input::plain("Tag name", move |app, name| {
                     if let Some(name) = app.accept(Name::parse(&name)) {
                         app.place_tag(name, options);
                     }
@@ -145,7 +145,7 @@ mod tests {
         let (mut app, fake, rx) = status_app();
         keys(&mut app, "t-ft");
         answer(&mut app, "v1");
-        assert_eq!(app.input.as_ref().unwrap().state.prompt, "Place tag on");
+        assert_eq!(app.prompt.input().unwrap().state.prompt, "Place tag on");
         answer(&mut app, "abc1234");
         finish(&mut app, &rx);
         let force = TagOptions {

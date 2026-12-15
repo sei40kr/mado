@@ -112,11 +112,12 @@ impl App {
         let run = |app: &mut App, desc: &str, op| app.run_op(desc, Op::Submodule(op));
         match action {
             SubmoduleAction::Add => {
-                self.input = Some(Input::plain("Submodule url", move |app, url| {
-                    if let Some(url) = app.accept(Location::parse(&url)) {
-                        app.add_submodule(url, force);
-                    }
-                }));
+                self.prompt
+                    .open(Input::plain("Submodule url", move |app, url| {
+                        if let Some(url) = app.accept(Location::parse(&url)) {
+                            app.add_submodule(url, force);
+                        }
+                    }));
             }
             SubmoduleAction::Register => run(self, "register submodules", SubmoduleOp::Register),
             SubmoduleAction::Populate => run(
@@ -176,7 +177,7 @@ impl App {
             let desc = format!("add submodule {url}");
             app.run_op(desc, Op::Submodule(SubmoduleOp::Add { url, path, force }));
         });
-        self.input = Some(input.allow_empty());
+        self.prompt.open(input.allow_empty());
     }
 }
 
@@ -199,7 +200,7 @@ mod tests {
         keys(&mut app, "oa");
         answer(&mut app, "https://example.com/lib.git");
         assert_eq!(
-            app.input.as_ref().unwrap().state.prompt,
+            app.prompt.input().unwrap().state.prompt,
             "Submodule path (blank for default)"
         );
         answer(&mut app, "");

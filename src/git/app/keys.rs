@@ -1,4 +1,4 @@
-//! Key routing: the confirm > search > input > help > transient > keymap
+//! Key routing: the confirm > search > prompt > help > transient > keymap
 //! priority chain.
 
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
@@ -6,9 +6,9 @@ use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use crate::git::app::menu::TransientResult;
 use crate::ui::component::{Component, Handled};
 use crate::ui::confirm::Answer;
-use crate::ui::input::InputResult;
 use crate::ui::key_seq::Typed;
 use crate::ui::keymap::{KeyPress, normalize};
+use crate::ui::prompt::Asked;
 
 use super::{App, Input, PendingAction};
 
@@ -17,16 +17,6 @@ impl App {
         if ev.kind != KeyEventKind::Press {
             return;
         }
-        self.route_key(ev);
-        // The menu an action came from stays in view while its prompts
-        // are open, and a prompt recalls its earlier answers.
-        match self.input.as_mut() {
-            Some(input) => self.history.attach(&mut input.state),
-            None => self.behind = None,
-        }
-    }
-
-    fn route_key(&mut self, ev: KeyEvent) {
         let kp = normalize(&ev);
         self.message = None;
 
@@ -38,23 +28,8 @@ impl App {
             self.on_search_key(&kp);
             return;
         }
-        if let Some(mut input) = self.input.take() {
-            // Take the input out so the callbacks can borrow `self` freely;
-            // a `Consumed` edit restores it, and `on_submit` is free to open a
-            // follow-up prompt (e.g. a branch's start point after its name).
-            match input.state.on_key(&kp) {
-                InputResult::Consumed => {
-                    input.refresh();
-                    self.input = Some(input);
-                }
-                InputResult::Cancel => self.message = Some("aborted".into()),
-                InputResult::Submit(value) => {
-                    self.history.record(&input.state, &value);
-                    if let Err(e) = input.submit(self, value) {
-                        self.message = Some(e.into());
-                    }
-                }
-            }
+        if self.prompt.is_open() {
+            self.on_prompt_key(&kp);
             return;
         }
         if let Some(help) = self.help.as_mut() {
@@ -74,6 +49,7 @@ impl App {
                     // Prompt for the value over the still-open transient; the
                     // submit callback hands it back to the menu to parse.
                     // An empty answer clears the value.
+                    let flow = [transient.title(), desc];
                     let on_submit = move |app: &mut App, value: String| {
                         if let Some(t) = app.transient.as_mut()
                             && let Err(e) = t.set_value(key, &value)
@@ -86,7 +62,7 @@ impl App {
                     } else {
                         Input::plain(desc, on_submit)
                     };
-                    self.input = Some(input.allow_empty());
+                    self.prompt.open(input.crumbs(flow).allow_empty());
                 }
                 // The menu stays open to show the variable's new value.
                 TransientResult::Variable { action, .. } => {
@@ -99,8 +75,8 @@ impl App {
                     if self.permit_action(&action) {
                         let menu = self.transient.take();
                         self.close_transient();
-                        self.behind = menu;
                         self.invoke_transient(action);
+                        self.prompt.carry(menu);
                     }
                 }
             }
@@ -121,6 +97,26 @@ impl App {
     fn on_search_key(&mut self, kp: &KeyPress) {
         if let Handled::Emit(message) = self.searching().handle_key(kp) {
             self.message = Some(message);
+        }
+    }
+
+    /// The answer runs with the prompt closed, so `on_submit` is free to
+    /// open a follow-up prompt (a branch's start point after its name),
+    /// which keeps the menu behind.
+    fn on_prompt_key(&mut self, kp: &KeyPress) {
+        match self.prompt.handle_key(kp) {
+            Handled::Emit(Asked::Cancelled) => self.message = Some("aborted".into()),
+            Handled::Emit(Asked::Answered {
+                input,
+                value,
+                behind,
+            }) => {
+                if let Err(e) = input.submit(self, value) {
+                    self.message = Some(e.into());
+                }
+                self.prompt.carry(behind);
+            }
+            Handled::Consumed | Handled::Ignored => {}
         }
     }
 

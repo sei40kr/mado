@@ -12,6 +12,7 @@ pub mod input;
 pub mod key_seq;
 pub mod keymap;
 pub mod pane;
+pub mod prompt;
 pub mod render;
 pub mod search;
 pub mod section;
